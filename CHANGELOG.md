@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.7.1
+
+- ⬆️ **Updated libraries.** WorldAPI builds on Paper 26.3 build 271, Fabric API 0.167.0, and NeoForge 26.3.0.118, with Ktor 3.6.2, the PostgreSQL driver 42.7.15, and the admin panel's newest packages.
+
 ## 4.7.0
 
 - 🤫 **Private messages in the history.** With `events.whispers: true` in `config.yml`, WorldAPI records what players send with `/msg`, `/tell`, `/w`, and `/r`, and the same commands of Essentials and other chat plugins, as `player.whisper`: the sender, the recipient, and the words. Tokens and panel accounts with `logs:read` read them, since they saw these commands already. Visitors never do. `events.whisperCommands` and `events.replyCommands` list the commands. It's off by default.
