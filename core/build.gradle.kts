@@ -3,7 +3,7 @@ plugins {
     kotlin("plugin.serialization")
 }
 
-val ktorVersion = "3.6.1"
+val ktorVersion = "3.6.2"
 val exposedVersion = "1.6.1"
 
 // Everything that doesn't touch a game platform: no Bukkit, no Minecraft, no loader. paper builds on it now, and the mods
@@ -22,7 +22,7 @@ dependencies {
     api("org.jetbrains.exposed:exposed-core:$exposedVersion")
     api("org.jetbrains.exposed:exposed-jdbc:$exposedVersion")
     api("com.zaxxer:HikariCP:7.1.0")
-    api("org.postgresql:postgresql:42.7.14")
+    api("org.postgresql:postgresql:42.7.15")
     // MariaDB's driver also talks to MySQL; MySQL's own is GPL.
     api("org.mariadb.jdbc:mariadb-java-client:4.0.0")
     // Compiles scripts on servers that run a JRE without javac.

@@ -70,7 +70,7 @@ dependencies {
     implementation("org.xerial:sqlite-jdbc:$sqlite")
     nested("org.xerial:sqlite-jdbc:$sqlite") { isTransitive = false }
     // Optional: a permissions mod's answer for /worldapi, asked only when it's loaded.
-    compileOnly("me.lucko:fabric-permissions-api:0.7.0")
+    compileOnly("me.lucko:fabric-permissions-api:0.7.2")
 }
 
 kotlin {
