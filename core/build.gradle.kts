@@ -26,7 +26,7 @@ dependencies {
     // MariaDB's driver also talks to MySQL; MySQL's own is GPL.
     api("org.mariadb.jdbc:mariadb-java-client:4.0.0")
     // Compiles scripts on servers that run a JRE without javac.
-    api("org.eclipse.jdt:ecj:3.46.100")
+    api("org.eclipse.jdt:ecj:3.47.0")
     // Every platform ships its own SQLite driver (Paper does), so it stays out of the jar.
     compileOnly("org.xerial:sqlite-jdbc:3.54.1.0")
     // Paper and the game log through Log4j, and both bring it; GET /server/logs hooks its root logger.

@@ -25,7 +25,7 @@ dependencies {
     // Paper ships the SQLite driver, so it stays out of the jar.
     compileOnly("org.xerial:sqlite-jdbc:3.54.1.0")
     // Plan is optional: its section shows on Plan's pages when Plan runs next to WorldAPI.
-    compileOnly("com.djrapitops:plan-api:5.9-R1.4")
+    compileOnly("com.djrapitops:plan-api:5.9-R1.5")
     // Anonymous usage counts; bStats insists on being relocated, which the shadow jar does.
     implementation("org.bstats:bstats-bukkit:3.2.1")
 
