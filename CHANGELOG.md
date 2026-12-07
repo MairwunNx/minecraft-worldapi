@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.7.2
+
+- ⬆️ **Updated libraries.** WorldAPI builds on Paper 26.3 build 273, Fabric API 0.169.0, and NeoForge 26.3.0.119, with Kotlin 2.5.0, ECJ 3.47.0 for Java scripts, and the admin panel's newest packages.
+
 ## 4.7.1
 
 - ⬆️ **Updated libraries.** WorldAPI builds on Paper 26.3 build 271, Fabric API 0.167.0, and NeoForge 26.3.0.118, with Ktor 3.6.2, the PostgreSQL driver 42.7.15, and the admin panel's newest packages.
