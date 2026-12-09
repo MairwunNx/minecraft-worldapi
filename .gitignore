@@ -12,3 +12,4 @@ admin/scripts/openapi/node_modules/
 admin/src/api/generated/
 admin/*.tsbuildinfo
 admin/dist/
+.ctxray/
