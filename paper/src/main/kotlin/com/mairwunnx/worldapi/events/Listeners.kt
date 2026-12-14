@@ -87,7 +87,7 @@ class Listeners(
     private fun publish(event: ApiEvent) {
         if (!bus.wanted(event.topic)) return
         // Vanish plugins share no event: look at the player now, while on the server thread. Chat arrives off it.
-        if (server.isPrimaryThread) event.player?.uuid?.let(::uuidOrNull)?.let(server::getPlayer)?.let { vanished.check(it) }
+        if (server.isPrimaryThread) (listOfNotNull(event.player?.uuid) + event.others).mapNotNull(::uuidOrNull).mapNotNull(server::getPlayer).forEach { vanished.check(it) }
         bus.publish(event)
     }
 
@@ -132,10 +132,12 @@ class Listeners(
     fun onDeath(event: PlayerDeathEvent) {
         val player = event.player
         val damage = event.damageSource
+        val killer = damage.causingEntity ?: player.killer
+        // A player killer goes into others, so the bus hides the death when they're vanished.
         publish(player.event(Topic.PLAYER_DEATH, buildJsonObject {
             put("message", event.deathMessage()?.plain() ?: "${player.name} died")
             put("cause", damage.damageType.key.asString())
-            (damage.causingEntity ?: player.killer)?.let { killer ->
+            if (killer != null) {
                 putJsonObject("killer") {
                     put("type", killer.type.key.asString())
                     put("name", (killer as? Player)?.name ?: killer.customName()?.plain())
@@ -146,7 +148,7 @@ class Listeners(
             put("keepInventory", event.keepInventory)
             put("drops", event.drops.sumOf { it.amount })
             put("location", player.location.json())
-        }))
+        }).copy(others = killerIds(killer)))
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -248,7 +250,7 @@ class Listeners(
             }))
         }
         if (entity is EnderDragon || entity is Wither || entity is ElderGuardian || entity is Warden) {
-            val participants = entity.world.getNearbyPlayers(entity.location, 128.0).map { it.name }.sorted()
+            val participants = visibleNames(entity.world.getNearbyPlayers(entity.location, 128.0))
             publish(ApiEvent(Topic.ENTITY_BOSS_KILLED, buildJsonObject {
                 put("boss", entity.type.key.asString())
                 put("killer", killer?.name)
@@ -290,7 +292,7 @@ class Listeners(
 
     private fun sleep(player: Player, entering: Boolean) {
         val world = player.world
-        val sleeping = world.players.count { it.isSleeping || (entering && it == player) } - if (!entering && player.isSleeping) 1 else 0
+        val sleeping = sleepingCount(world.players, player, entering)
         publish(player.event(Topic.PLAYER_SLEEP, buildJsonObject {
             put("action", if (entering) "enter" else "leave")
             put("sleeping", sleeping.coerceAtLeast(0))
@@ -417,7 +419,7 @@ class Listeners(
     fun onRaidFinish(event: RaidFinishEvent) {
         publish(ApiEvent(Topic.RAID_FINISH, buildJsonObject {
             put("result", "victory")
-            put("winners", kotlinx.serialization.json.JsonArray(event.winners.map { JsonPrimitive(it.name) }))
+            put("winners", kotlinx.serialization.json.JsonArray(visibleNames(event.winners).map(::JsonPrimitive)))
             put("location", event.raid.location.json())
         }, world = event.world.name))
     }
@@ -455,3 +457,13 @@ class Listeners(
         }))
     }
 }
+
+/** A player killer's UUID, for [ApiEvent.others]: a vanished killer hides the death. */
+internal fun killerIds(killer: org.bukkit.entity.Entity?): Set<String> = setOfNotNull((killer as? Player)?.uniqueId?.toString())
+
+/** The names an event lists for everyone to read, without vanished players. Server thread only. */
+internal fun visibleNames(players: Collection<Player>): List<String> = players.filterNot { it.isVanished() }.map { it.name }.sorted()
+
+/** Who sleeps in [player]'s world once they enter or leave a bed, vanished sleepers left out. Server thread only. */
+internal fun sleepingCount(players: Collection<Player>, player: Player, entering: Boolean): Int =
+    players.count { !it.isVanished() && if (it == player) entering else it.isSleeping }

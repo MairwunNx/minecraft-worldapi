@@ -69,7 +69,7 @@ class ModEvents(
     private fun publish(event: ApiEvent) {
         if (!bus.wanted(event.topic)) return
         // Vanish mods share no event: look at the player now, while on the server thread. Chat may arrive off it.
-        if (server.isSameThread) event.player?.uuid?.let { runCatching { UUID.fromString(it) }.getOrNull() }?.let(server.playerList::getPlayer)?.let { vanished.check(it.uuid, loader.vanished(it)) }
+        if (server.isSameThread) (listOfNotNull(event.player?.uuid) + event.others).mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }.mapNotNull(server.playerList::getPlayer).forEach { vanished.check(it.uuid, loader.vanished(it)) }
         bus.publish(event)
     }
 
@@ -113,10 +113,12 @@ class ModEvents(
     /** At the end of a player's death: [drops] counts what they carried as it began, which the ground now holds. */
     fun died(player: ServerPlayer, source: DamageSource, drops: Int) {
         val keep = player.level().gameRules.get(GameRules.KEEP_INVENTORY)
+        val killer = source.entity ?: player.killCredit
+        // A player killer goes into others, so the bus hides the death when they're vanished.
         publish(player.event(Topic.PLAYER_DEATH, buildJsonObject {
             put("message", source.getLocalizedDeathMessage(player).plain())
             put("cause", source.typeHolder().unwrapKey().map { it.identifier().toString() }.orElse("minecraft:generic"))
-            (source.entity ?: player.killCredit)?.let { killer ->
+            if (killer != null) {
                 putJsonObject("killer") {
                     put("type", BuiltInRegistries.ENTITY_TYPE.getKey(killer.type).toString())
                     put("name", (killer as? ServerPlayer)?.gameProfile?.name() ?: killer.customName?.plain())
@@ -127,7 +129,7 @@ class ModEvents(
             put("keepInventory", keep)
             put("drops", if (keep) 0 else drops)
             put("location", player.locationJson())
-        }))
+        }).copy(others = setOfNotNull((killer as? ServerPlayer)?.uuid?.toString())))
     }
 
     fun respawned(player: ServerPlayer, alive: Boolean) {
@@ -229,7 +231,7 @@ class ModEvents(
             }))
         }
         if (entity is EnderDragon || entity is WitherBoss || entity is ElderGuardian || entity is Warden) {
-            val participants = level.players().filter { it.distanceToSqr(entity) <= 128.0 * 128.0 }.map { it.gameProfile.name() }.sorted()
+            val participants = level.players().filter { it.distanceToSqr(entity) <= 128.0 * 128.0 && !loader.vanished(it) }.map { it.gameProfile.name() }.sorted()
             publish(ApiEvent(Topic.ENTITY_BOSS_KILLED, buildJsonObject {
                 put("boss", type)
                 put("killer", killer?.gameProfile?.name())
@@ -261,7 +263,8 @@ class ModEvents(
 
     fun sleep(player: ServerPlayer, entering: Boolean) {
         val level = player.level()
-        val sleeping = level.players().count { it.isSleeping || (entering && it == player) } - if (!entering && player.isSleeping) 1 else 0
+        // Vanished sleepers stay out of the count, as they do from the players beside it.
+        val sleeping = level.players().count { !loader.vanished(it) && if (it == player) entering else it.isSleeping }
         publish(player.event(Topic.PLAYER_SLEEP, buildJsonObject {
             put("action", if (entering) "enter" else "leave")
             put("sleeping", sleeping.coerceAtLeast(0))
@@ -340,7 +343,8 @@ class ModEvents(
     fun raidFinished(level: ServerLevel, result: String, winners: List<String>, center: BlockPos) {
         publish(ApiEvent(Topic.RAID_FINISH, buildJsonObject {
             put("result", result)
-            if (result == "victory") put("winners", JsonArray(winners.map(::JsonPrimitive)))
+            // Winners online and vanished stay out of a list everyone may read.
+            if (result == "victory") put("winners", JsonArray(winners.filterNot { server.playerList.getPlayerByName(it)?.let(loader::vanished) == true }.map(::JsonPrimitive)))
             put("location", locationJson(level, Vec3.atBottomCenterOf(center)))
         }, world = level.worldName))
     }

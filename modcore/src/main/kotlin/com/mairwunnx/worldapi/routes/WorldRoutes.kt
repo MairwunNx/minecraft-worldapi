@@ -1,11 +1,13 @@
 package com.mairwunnx.worldapi.routes
 
+import com.mairwunnx.worldapi.api.ModCall
 import com.mairwunnx.worldapi.api.Scope
 import com.mairwunnx.worldapi.api.badRequest
 import com.mairwunnx.worldapi.api.notFound
 import com.mairwunnx.worldapi.game.blockEntityCount
 import com.mairwunnx.worldapi.game.entityList
 import com.mairwunnx.worldapi.game.findWorld
+import com.mairwunnx.worldapi.game.hides
 import com.mairwunnx.worldapi.game.loadedChunks
 import com.mairwunnx.worldapi.game.world
 import com.mairwunnx.worldapi.game.worldKey
@@ -47,12 +49,12 @@ import kotlin.math.round
 val worldRoutes = endpoints("Worlds", Scope.SERVER_READ) {
     get("/worlds", "Every loaded world") {
         val admin = principal.has(Scope.SERVER_CONTROL)
-        main { api.server.worlds.map { WorldSummary(it.worldName, it.worldKey, environment(it), it.players().size, if (admin) it.seed.toString() else null) } }
+        main { api.server.worlds.map { WorldSummary(it.worldName, it.worldKey, environment(it), visiblePlayers(it), if (admin) it.seed.toString() else null) } }
     }
 
     get("/worlds/{world}", "Time, weather, moon, border, rules, and load of one world") {
         val admin = principal.has(Scope.SERVER_CONTROL)
-        main { worldView(world(), admin) }
+        main { world().let { worldView(it, admin, visiblePlayers(it)) } }
     }
 
     patch<WorldPatch, WorldView>("/worlds/{world}", "Change time, weather, difficulty, spawn, or PvP", Scope.WORLD_WRITE) { patch ->
@@ -61,7 +63,7 @@ val worldRoutes = endpoints("Worlds", Scope.SERVER_READ) {
             val world = world()
             auditTarget = world.worldName
             patch.apply(world)
-            worldView(world, admin)
+            worldView(world, admin, visiblePlayers(world))
         }
     }
 
@@ -212,7 +214,10 @@ fun weather(world: ServerLevel): Weather {
     )
 }
 
-private fun worldView(world: ServerLevel, admin: Boolean) = WorldView(
+/** Players in [world] this client may see: vanished ones count only for clients that see them. Server thread only. */
+private fun ModCall.visiblePlayers(world: ServerLevel) = world.players().count { !hides(it) }
+
+private fun worldView(world: ServerLevel, admin: Boolean, players: Int) = WorldView(
     name = world.worldName,
     key = world.worldKey,
     environment = environment(world),
@@ -225,7 +230,7 @@ private fun worldView(world: ServerLevel, admin: Boolean) = WorldView(
     spawn = spawnOf(world),
     border = border(world),
     gameRules = gameRules(world).associate { it.name to it.value },
-    players = world.players().size,
+    players = players,
     loadedChunks = world.loadedChunks().size,
     entities = world.entityList().size,
     tileEntities = world.blockEntityCount,

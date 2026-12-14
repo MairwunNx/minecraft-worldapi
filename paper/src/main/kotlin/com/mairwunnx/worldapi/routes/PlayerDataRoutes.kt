@@ -25,6 +25,8 @@ import com.mairwunnx.worldapi.model.PermissionView
 import com.mairwunnx.worldapi.model.PlayerStatistics
 import com.mairwunnx.worldapi.model.SessionView
 import io.papermc.paper.registry.RegistryKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.bukkit.advancement.Advancement
 import org.bukkit.entity.Player
 import java.time.Instant
@@ -64,10 +66,11 @@ val playerDataRoutes = endpoints("Player data", Scope.PLAYERS_READ) {
         description = "Live while the player is online, from the saved stats file otherwise.",
         query = listOf(string("category", "Only this category, such as `mined` or `custom`")),
     ) {
-        val player = main { knownPlayer() }
+        val (player, hidden) = main { knownPlayer().let { it to (it.player?.let(::hides) == true) } }
         val category = query("category")?.lowercase()?.let { "minecraft:" + it.removePrefix("minecraft:") }
-        val stats = api.statistics.of(player)
-        PlayerStatistics(player.ref(), main { player.isOnline }, if (category != null) stats.filterKeys { it == category } else stats)
+        // A vanished player looks offline: the saved file, since live counters would give them away.
+        val stats = if (hidden) withContext(Dispatchers.IO) { api.statistics.fromFile(player.uniqueId) } else api.statistics.of(player)
+        PlayerStatistics(player.ref(), !hidden && main { player.isOnline }, if (category != null) stats.filterKeys { it == category } else stats)
     }
 
     get(
@@ -81,7 +84,7 @@ val playerDataRoutes = endpoints("Player data", Scope.PLAYERS_READ) {
         val recipes = bool("recipes") ?: false
         val doneOnly = bool("done")
         val player = main { knownPlayer() }
-        val online = main { player.player }
+        val online = main { player.player?.takeUnless(::hides) }
         val list = if (online != null) {
             main { liveAdvancements(online, recipes) }
         } else {

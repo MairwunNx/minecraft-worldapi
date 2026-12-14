@@ -1,9 +1,11 @@
 package com.mairwunnx.worldapi.routes
 
+import com.mairwunnx.worldapi.api.PaperCall
 import com.mairwunnx.worldapi.api.Scope
 import com.mairwunnx.worldapi.api.badRequest
 import com.mairwunnx.worldapi.api.notFound
 import com.mairwunnx.worldapi.bukkit.findWorld
+import com.mairwunnx.worldapi.bukkit.hides
 import com.mairwunnx.worldapi.bukkit.view
 import com.mairwunnx.worldapi.bukkit.world
 import com.mairwunnx.worldapi.model.Border
@@ -30,12 +32,12 @@ import org.bukkit.World
 val worldRoutes = endpoints("Worlds", Scope.SERVER_READ) {
     get("/worlds", "Every loaded world") {
         val admin = principal.has(Scope.SERVER_CONTROL)
-        main { api.server.worlds.map { WorldSummary(it.name, it.key.asString(), it.environment.name.lowercase(), it.playerCount, if (admin) it.seed.toString() else null) } }
+        main { api.server.worlds.map { WorldSummary(it.name, it.key.asString(), it.environment.name.lowercase(), visiblePlayers(it), if (admin) it.seed.toString() else null) } }
     }
 
     get("/worlds/{world}", "Time, weather, moon, border, rules, and load of one world") {
         val admin = principal.has(Scope.SERVER_CONTROL)
-        main { worldView(world(), admin) }
+        main { world().let { worldView(it, admin, visiblePlayers(it)) } }
     }
 
     patch<WorldPatch, WorldView>("/worlds/{world}", "Change time, weather, difficulty, spawn, or PvP", Scope.WORLD_WRITE) { patch ->
@@ -44,7 +46,7 @@ val worldRoutes = endpoints("Worlds", Scope.SERVER_READ) {
             val world = world()
             auditTarget = world.name
             patch.apply(world)
-            worldView(world, admin)
+            worldView(world, admin, visiblePlayers(world))
         }
     }
 
@@ -160,7 +162,10 @@ fun weather(world: World): Weather = Weather(
     clearWeatherDurationTicks = world.clearWeatherDuration,
 )
 
-private fun worldView(world: World, admin: Boolean) = WorldView(
+/** Players in [world] this client may see: vanished ones count only for clients that see them. Server thread only. */
+private fun PaperCall.visiblePlayers(world: World) = world.players.count { !hides(it) }
+
+private fun worldView(world: World, admin: Boolean, players: Int) = WorldView(
     name = world.name,
     key = world.key.asString(),
     environment = world.environment.name.lowercase(),
@@ -173,7 +178,7 @@ private fun worldView(world: World, admin: Boolean) = WorldView(
     spawn = world.spawnLocation.view(),
     border = border(world),
     gameRules = gameRules(world).associate { it.name to it.value },
-    players = world.playerCount,
+    players = players,
     loadedChunks = world.chunkCount,
     entities = world.entityCount,
     tileEntities = world.tileEntityCount,
