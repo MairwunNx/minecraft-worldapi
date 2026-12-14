@@ -162,6 +162,10 @@ How the family ships a project to more than one platform. A project that builds 
 
 WorldAPI has `core`, `paper`, `modcore`, `fabric`, and `neoforge` since 3.4.0, and ships the mods since 4.2.0 (`worldapi.mods=true` in `gradle.properties`): the Paper jar is `worldapi-paper-X.Y.Z.jar` (the release attaches `worldapi.jar` too, for old links), Modrinth's versions `X.Y.Z+paper`, `+fabric`, and `+neoforge` (all through `scripts/modrinth_mods.py`: Paper's on the server only, the mods on the client or the server), and Moonlands' `jars.txt` names `worldapi-paper-X.Y.Z.jar`.
 
+## Tasks
+
+Tasks, milestones, and the owner's decisions live in Backlog.md, in `backlog/`, committed with the code: a task's record changes in the same commit as its work. Before you take, plan, or close a task, run `backlog instructions overview`, and change records only through the `backlog` CLI. A worktree under `.claude/worktrees/` finds the folder on its own. Anywhere else, set `BACKLOG_CWD` to the main checkout. Tasks are written in Russian. `doc-1` is the prompt that starts a session on a task. Epics pair across the family: the epic “Файлы и администрирование сервера для ИИ-агентов” here goes with the one of the same name in minecraft-mcp, which builds on these endpoints.
+
 ## Commits
 
 Short one-line imperative English messages, one logical change per commit: “Send active effects and freezing with player.health”.

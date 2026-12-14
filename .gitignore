@@ -13,3 +13,5 @@ admin/src/api/generated/
 admin/*.tsbuildinfo
 admin/dist/
 .ctxray/
+# Backlog.md's lock files
+backlog/.locks/
