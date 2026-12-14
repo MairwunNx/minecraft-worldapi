@@ -2,6 +2,9 @@ package com.mairwunnx.worldapi.modcore
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -33,11 +36,12 @@ object Discovery {
     /** `~/.worldapi/local`; tests point `worldapi.discovery` elsewhere, so they leave the real one alone. */
     val folder: Path get() = System.getProperty("worldapi.discovery")?.let(Path::of) ?: Path.of(System.getProperty("user.home"), ".worldapi", "local")
 
-    /** Writes the entry; the returned function removes it again. */
+    /** Writes the entry; the returned function removes it again. A kill, which skips the shutdown hook, leaves it to the next [publish]. */
     fun publish(entry: Entry, port: Int, logger: Logger): () -> Unit {
         val file = folder.resolve("$port.json")
         try {
             Files.createDirectories(folder)
+            runCatching { removeStale(file) }
             val temp = Files.createTempFile(folder, ".$port", ".tmp")
             owned(temp)
             Files.writeString(temp, json.encodeToString(Entry.serializer(), entry))
@@ -45,7 +49,25 @@ object Discovery {
         } catch (error: Exception) {
             logger.warning("Couldn't write $file for local clients: ${error.message}")
         }
-        return { runCatching { Files.deleteIfExists(file) } }
+        // The game can stop without leaving the world: the file, with its token, mustn't outlive the process.
+        val hook = Thread(Runnable { runCatching { Files.deleteIfExists(file) } }, "WorldAPI discovery")
+        // java.lang's: this package has a Runtime of its own.
+        runCatching { java.lang.Runtime.getRuntime().addShutdownHook(hook) }
+        return {
+            runCatching { java.lang.Runtime.getRuntime().removeShutdownHook(hook) }
+            runCatching { Files.deleteIfExists(file) }
+        }
+    }
+
+    /** Deletes entries whose game is gone, killed before it could remove them. Unreadable ones stay. */
+    private fun removeStale(own: Path) {
+        Files.newDirectoryStream(folder, "*.json").use { files ->
+            for (other in files) {
+                if (other == own) continue
+                val pid = runCatching { ((Json.parseToJsonElement(Files.readString(other)) as JsonObject)["pid"] as JsonPrimitive).longOrNull }.getOrNull() ?: continue
+                if (!ProcessHandle.of(pid).isPresent) runCatching { Files.deleteIfExists(other) }
+            }
+        }
     }
 
     fun entry(url: String, token: String, world: String, platform: String, version: String) =
