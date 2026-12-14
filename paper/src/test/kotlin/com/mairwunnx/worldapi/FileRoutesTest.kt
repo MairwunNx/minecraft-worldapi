@@ -326,4 +326,23 @@ class FileRoutesTest {
         val audit = fake.history.auditLog(null, 50, null).map { it.entry.status to it.entry.detail }.reversed()
         assertEquals(listOf(400 to "dry run", 403 to "dry run of write", 409 to "dry run of write", 200 to "write: +1 -1 lines"), audit)
     }
+
+    @Test
+    fun `a write says how it takes effect, a dry run too, and leaves it out where no rule knows the file`() = test { fake ->
+        fake.root.resolve("server.properties").writeText("motd=Old\n")
+        val properties = json(send(writer, "POST", "set", """{"path":"server.properties","values":{"motd":"New"}}""").bodyAsText())
+        assertEquals("restart", properties["apply"]!!.jsonObject["how"]!!.jsonPrimitive.content)
+        assertEquals("Saved.", properties["note"]!!.jsonPrimitive.content)
+
+        fake.root.resolve("world").createDirectories().resolve("level.dat").writeText("")
+        fake.root.resolve("world/datapacks/mine").createDirectories()
+        val pack = """{"path":"world/datapacks/mine/pack.mcmeta","content":"{}","dryRun":true}"""
+        val packed = send(writer, "PUT", "write", pack).bodyAsText()
+        val apply = json(packed)["apply"]?.jsonObject ?: error(packed)
+        assertEquals("command" to "minecraft:reload", apply["how"]!!.jsonPrimitive.content to apply["command"]!!.jsonPrimitive.content)
+
+        val notes = json(send(writer, "PUT", "write", """{"path":"notes.txt","content":"hi"}""").bodyAsText())
+        assertFalse("apply" in notes)
+        assertEquals(fake.api.configNote, notes["note"]!!.jsonPrimitive.content)
+    }
 }

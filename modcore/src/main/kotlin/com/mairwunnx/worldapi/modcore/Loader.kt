@@ -38,6 +38,12 @@ interface Loader {
     /** The loader's own configs for the server, relative to its folder, such as NeoForge's `config/neoforge-synced.toml`. */
     val serverConfigs: List<String> get() = emptyList()
 
+    /**
+     * Config files the loader reads again by itself when they change, so a write needs no restart: NeoForge's tracked
+     * configs. Any thread.
+     */
+    fun reloadsItself(): Set<Path> = emptySet()
+
     /** The mods a player installed: not the game, Java, the loader, or the libraries mods carry inside them. */
     fun mods(): List<ModInfo>
 

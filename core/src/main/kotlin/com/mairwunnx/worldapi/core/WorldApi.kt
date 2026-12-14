@@ -76,8 +76,15 @@ abstract class WorldApi(
     /** The server's own configs, relative to its folder, in the order a person would look for them. */
     abstract val serverConfigs: List<String>
 
-    /** What a saved config needs before it counts: a restart, or the owner's reload. */
+    /** What a saved file may need before it counts, for files [applyFor] has no rule for. */
     abstract val configNote: String
+
+    /**
+     * How a write to [file] ([relative] to the server folder) takes effect, or null when no rule knows the file.
+     * Every platform starts from [com.mairwunnx.worldapi.files.Apply.shared] and adds its own rules.
+     */
+    open suspend fun applyFor(file: java.nio.file.Path, relative: String): com.mairwunnx.worldapi.model.ApplyChange? =
+        com.mairwunnx.worldapi.files.Apply.shared(relative, files.root, listFiles)
 
     /** Lists the server keeps in memory and saves over any edit, so writes go through it ([applyList]). */
     open val listFiles: Set<String> = setOf("ops.json", "whitelist.json", "banned-players.json", "banned-ips.json")

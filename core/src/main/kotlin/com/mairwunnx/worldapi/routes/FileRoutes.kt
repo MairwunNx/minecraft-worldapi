@@ -320,7 +320,8 @@ private suspend fun ApiCall<*>.save(
     if (needsConsole(relative)) require(Scope.SERVER_CONSOLE)
     val warnings = checkSyntax(relative, before, after, force)
     val checkedAs = Syntax.format(relative.substringAfterLast('/'))
-    if (relative in api.listFiles) return applyList(files, file, before, after, expected, action, dryRun).copy(checkedAs = checkedAs, warnings = warnings)
+    val apply = api.applyFor(file, relative)
+    if (relative in api.listFiles) return applyList(files, file, before, after, expected, action, dryRun).copy(apply = apply, checkedAs = checkedAs, warnings = warnings)
     if (dryRun) {
         val created = files.check(file, expected)
         val bytes = after.toByteArray(Charsets.UTF_8)
@@ -328,14 +329,14 @@ private suspend fun ApiCall<*>.save(
         // A dry run changes nothing, so the audit log keeps it only when it was refused.
         audited = false
         return FileWritten(relative, ServerFiles.sha256(bytes), bytes.size.toLong(), created, null, diff.added, diff.removed,
-            "A dry run: nothing was written. Send the same request without dryRun to write it.", diff.text, diff.truncated, dryRun = true,
+            "A dry run: nothing was written. Send the same request without dryRun to write it.", apply, diff.text, diff.truncated, dryRun = true,
             checkedAs = checkedAs, warnings = warnings)
     }
     val written = files.write(file, after, expected, config.limits.fileBackups)
     val diff = TextDiff.unified(before, after, relative, written.created)
     auditDetail = "$action: +${diff.added} -${diff.removed} lines"
-    return FileWritten(relative, written.sha256, written.size, written.created, written.backup, diff.added, diff.removed, api.configNote, diff.text, diff.truncated,
-        checkedAs = checkedAs, warnings = warnings)
+    return FileWritten(relative, written.sha256, written.size, written.created, written.backup, diff.added, diff.removed, if (apply == null) api.configNote else "Saved.",
+        apply, diff.text, diff.truncated, checkedAs = checkedAs, warnings = warnings)
 }
 
 /**
@@ -375,7 +376,7 @@ private suspend fun ApiCall<*>.applyList(files: ServerFiles, file: Path, before:
         audited = false
         return FileWritten(relative, ServerFiles.sha256(bytes), bytes.size.toLong(), current == null, null, diff.added, diff.removed,
             "A dry run: nothing was applied. The server would add and remove entries to match this text and save the file in its own format, so the file may end up spelled differently.",
-            diff.text, diff.truncated, dryRun = true)
+            diff = diff.text, diffTruncated = diff.truncated, dryRun = true)
     }
     val backup = withContext(Dispatchers.IO) { files.keepBackup(file, config.limits.fileBackups) }
     val changes = api.applyList(relative, after)
@@ -385,7 +386,7 @@ private suspend fun ApiCall<*>.applyList(files: ServerFiles, file: Path, before:
     val diff = TextDiff.unified(before, saved, relative, current == null)
     auditDetail = "$action, applied through the server: $changes"
     return FileWritten(relative, files.sha256(file) ?: "", saved.length.toLong(), false, backup, diff.added, diff.removed,
-        "Applied through the server ($changes). The server wrote the file itself, in its own format.", diff.text, diff.truncated)
+        "Applied through the server ($changes). The server wrote the file itself, in its own format.", diff = diff.text, diffTruncated = diff.truncated)
 }
 
 /** `12\ttext` lines, with `--` where numbers skip, as grep -n shows separate matches. */

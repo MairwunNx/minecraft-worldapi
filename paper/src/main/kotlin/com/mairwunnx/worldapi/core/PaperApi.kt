@@ -61,8 +61,28 @@ class PaperApi(
         "commands.yml", "help.yml", "permissions.yml", "ops.json", "whitelist.json", "banned-players.json", "banned-ips.json",
     )
 
-    override val configNote = "Saved. The server reads server.properties, bukkit.yml, spigot.yml, and Paper's configs at start; " +
-        "a plugin reads its config at start or on its own reload command. Restart, or reload that plugin, for the change to take effect."
+    override val configNote = "Saved. No rule here knows who reads this file: restart, or reload the plugin that reads it, if the change doesn't show."
+
+    /**
+     * Paper's rules need each plugin's folder and the commands the server knows, read on the server thread. A plugin
+     * command's usage often names no subcommands, so the owner's commands also say theirs through the console's tab
+     * completion, as when someone presses Tab after `/plan `.
+     */
+    override suspend fun applyFor(file: Path, relative: String): com.mairwunnx.worldapi.model.ApplyChange? {
+        super.applyFor(file, relative)?.let { return it }
+        val found = runCatching {
+            main.call {
+                val folders = server.pluginManager.plugins.associate { it.name to listOf(files.relative(it.dataFolder.toPath())) }
+                val known = commands.catalog().commands
+                val owner = com.mairwunnx.worldapi.files.Apply.owner(relative, folders)
+                val subcommands = known.filter { owner != null && it.source.equals(owner, ignoreCase = true) }.associate { info ->
+                    info.name to runCatching { server.commandMap.getCommand(info.name)?.tabComplete(server.consoleSender, info.name, arrayOf("")).orEmpty() }.getOrDefault(emptyList())
+                }
+                Triple(folders, known, subcommands)
+            }
+        }.getOrNull() ?: return com.mairwunnx.worldapi.files.Apply.paper(relative, emptyMap(), emptyList())
+        return com.mairwunnx.worldapi.files.Apply.paper(relative, found.first, found.second, found.third)
+    }
 
     override val yaml = com.mairwunnx.worldapi.files.BukkitYaml
 

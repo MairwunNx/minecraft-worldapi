@@ -5,6 +5,9 @@ import com.mairwunnx.worldapi.modcore.WorldApiCommand
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.server.permissions.Permissions
 import net.neoforged.fml.ModList
+import net.neoforged.fml.config.ModConfig
+import net.neoforged.fml.config.ModConfigs
+import net.neoforged.fml.loading.FMLConfig
 import net.neoforged.fml.loading.FMLPaths
 import net.neoforged.neoforge.server.permission.PermissionAPI
 import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent
@@ -26,6 +29,17 @@ object OnNeoForge : Loader {
     override val config: Path get() = FMLPaths.CONFIGDIR.get()
 
     override val serverConfigs = listOf("config/neoforge-synced.toml", "config/neoforge-local.toml")
+
+    /**
+     * FML watches every config it opens and loads it again when the file changes (ConfigTracker.openConfig adds a
+     * ConfigWatcher), unless fml.toml sets disableConfigWatcher. A STARTUP config is read before the game registers
+     * anything, so a new value there still needs a restart. The path is the one FML read: a synced config's copy in the
+     * world's syncedconfig folder overrides the one in config/.
+     */
+    override fun reloadsItself(): Set<Path> {
+        if (FMLConfig.getBoolConfigValue(FMLConfig.ConfigValue.DISABLE_CONFIG_WATCHER)) return emptySet()
+        return ModConfigs.getFileMap().values.filter { it.type != ModConfig.Type.STARTUP }.mapNotNull { it.fullPath }.toSet()
+    }
 
     /** The game and the loader itself: the list shows mods a player installed. */
     private val BUILT_IN = setOf("minecraft", "neoforge")

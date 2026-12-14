@@ -105,8 +105,16 @@ class ModApi(
     override val serverConfigs: List<String>
         get() = listOf("server.properties", "ops.json", "whitelist.json", "banned-players.json", "banned-ips.json") + loader.serverConfigs
 
-    override val configNote = "Saved. The server reads server.properties at start, and a mod reads its config at start or when it notices the file change. " +
-        "Restart for the change to take effect where the mod doesn't watch its file."
+    override val configNote = "Saved. No rule here knows who reads this file: restart if the change doesn't show."
+
+    /** The mods' rules, with the configs the loader reads again by itself. */
+    override suspend fun applyFor(file: Path, relative: String): com.mairwunnx.worldapi.model.ApplyChange? {
+        super.applyFor(file, relative)?.let { return it }
+        val watched = runCatching { loader.reloadsItself().map(::real).toSet() }.getOrDefault(emptySet())
+        return com.mairwunnx.worldapi.files.Apply.mods(relative, real(file) in watched)
+    }
+
+    private fun real(path: Path): Path = runCatching { path.toRealPath() }.getOrDefault(path.toAbsolutePath().normalize())
 
     override val yaml = LineYaml
 

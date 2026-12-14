@@ -167,8 +167,10 @@ data class FileWritten(
     /** Lines added and removed, counted from the whole diff. */
     val added: Int,
     val removed: Int,
-    /** When the change takes effect. */
+    /** What WorldAPI did; for a file `apply` doesn't cover, when the change may take effect. */
     val note: String,
+    /** What the change needs to take effect: nothing, a console command, or a restart. Absent when no rule knows the file; `note` then says what it can. */
+    val apply: ApplyChange? = null,
     /**
      * What changed, as `diff -u` prints it: `---` and `+++` lines, then hunks under `@@ -a,b +c,d @@` with 3 unchanged lines around
      * each change. Empty when nothing changed.
@@ -186,6 +188,24 @@ data class FileWritten(
      */
     val warnings: List<String> = emptyList(),
 )
+
+/** How a written file takes effect. WorldAPI runs nothing itself: the agent or the person decides. */
+@Serializable
+data class ApplyChange(
+    /** `none`: the server already uses the change; `command`: run [command] through POST /server/commands; `restart`: restart the server. */
+    val how: ApplyHow,
+    /** The console command for `command`, without a slash, such as `minecraft:reload`. */
+    val command: String? = null,
+    /** Why, in a sentence. */
+    val reason: String,
+)
+
+@Serializable
+enum class ApplyHow {
+    @kotlinx.serialization.SerialName("none") NONE,
+    @kotlinx.serialization.SerialName("command") COMMAND,
+    @kotlinx.serialization.SerialName("restart") RESTART,
+}
 
 @Serializable
 data class ConfigFiles(

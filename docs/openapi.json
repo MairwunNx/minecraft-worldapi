@@ -14148,6 +14148,33 @@
                 ],
                 "additionalProperties": false
             },
+            "ApplyChange": {
+                "type": "object",
+                "properties": {
+                    "how": {
+                        "type": "string",
+                        "enum": [
+                            "none",
+                            "command",
+                            "restart"
+                        ]
+                    },
+                    "command": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "how",
+                    "reason"
+                ],
+                "additionalProperties": false
+            },
             "ArmorView": {
                 "type": "object",
                 "properties": {
@@ -16847,6 +16874,16 @@
                     },
                     "note": {
                         "type": "string"
+                    },
+                    "apply": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ApplyChange"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
                     },
                     "diff": {
                         "type": "string"
