@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T16:41:33Z'
-updated_date: '2026-12-14T17:19:46Z'
+updated_date: '2026-12-14T17:21:19Z'
 labels:
   - files
 milestone: m-0
@@ -62,6 +62,8 @@ ordinal: 1300
 Сделано: ServerFiles.search (core), GET /files/search в FileRoutes (core, поэтому и в модах; ParityTest сходится), limits.searchFiles/searchBytes/searchFileBytes. Порядок путей по имени, ссылки на папки не обходятся, gz читается, когда path — сам файл или name упоминает gz. Регулярка: дедлайн Timed на файл 5 с (как у /files/read) → 400 grep_timeout; общий дедлайн 10 с → truncated "time". limit тоже даёт truncated "limit" с hint.
 Проверка: ./gradlew build зелёный (тесты, игровые тесты обоих загрузчиков). Живой Paper 26.3-277 со смоук-плагинами и Plan: поиск по имени, grep с контекстом, filesOnly, logs и .gz, plugins/WorldAPI → 403, worldapi.db по имени не находится. Живой Fabric 26.3: то же, config/worldapi → 403.
 Пример из описания: в 26.3 spawn-radius нет в server.properties (радиус спавна — правило игры в level.dat, бинарный), поэтому grep "spawn-radius|spawn_radius" ничего не находит; "spawn-protection" находит server.properties одной строкой (65).
+
+Решение владельца (2026-12-14): поиск остаётся как есть. Радиус спавна агент меняет через правила игры, а не через файлы; подсказок о правилах в /files/search не добавляем.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
