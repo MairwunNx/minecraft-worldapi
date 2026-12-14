@@ -8513,6 +8513,96 @@
                 }
             }
         },
+        "/server/shell": {
+            "post": {
+                "operationId": "postServerShell",
+                "summary": "Run a shell command in the server folder",
+                "description": "Runs `command` with /bin/sh -c on Linux and macOS, or cmd.exe /c on Windows (`shell` in the answer says which), as the user the server runs as. It starts in the server folder, or in `cwd` inside it, sees the server's environment variables, and reads EOF from stdin, so it can't ask anything. Needs host:execute, which only owner has, and config.yml shell.enabled, which is off until someone on the host turns it on: 403 shell_disabled otherwise. `timeoutSeconds` (1–600, 60 by default) ends it and every process it started, with `timedOut` and no `exitCode`. `output` holds stdout and stderr together, in order: its first and last 32 KiB, the middle cut with a note and `truncated` when it's longer. WorldAPI's tokens in it are blanked, as in the console. 2 commands run at once at most: another answers 429 shell_busy. The audit log keeps the command, its exit code, and how long it ran. Singleplayer worlds don't have this endpoint.\n\nPermission: `host:execute`.",
+                "tags": [
+                    "Server"
+                ],
+                "x-scope": "host:execute",
+                "security": [
+                    {
+                        "bearer": [
+                            "host:execute"
+                        ]
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ShellCommand"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ShellResult"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unknown token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The token lacks the permission",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit hit; see Retry-After",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The server thread didn't answer in time",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/server/stop": {
             "post": {
                 "operationId": "postServerStop",
@@ -20740,6 +20830,64 @@
                 },
                 "required": [
                     "items"
+                ],
+                "additionalProperties": false
+            },
+            "ShellCommand": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string"
+                    },
+                    "timeoutSeconds": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "cwd": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                },
+                "required": [
+                    "command"
+                ],
+                "additionalProperties": false
+            },
+            "ShellResult": {
+                "type": "object",
+                "properties": {
+                    "shell": {
+                        "type": "string"
+                    },
+                    "exitCode": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "format": "int32"
+                    },
+                    "output": {
+                        "type": "string"
+                    },
+                    "durationMs": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "timedOut": {
+                        "type": "boolean"
+                    },
+                    "truncated": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "shell",
+                    "output",
+                    "durationMs",
+                    "timedOut",
+                    "truncated"
                 ],
                 "additionalProperties": false
             },

@@ -71,7 +71,8 @@ class ConsoleLog(private val capacity: () -> Int, private val secrets: () -> Col
 
     val size get() = synchronized(lines) { lines.size }
 
-    private fun clean(message: String): String {
+    /** Takes colors and tokens out of [message], as every console line; the shell's output goes through it too. */
+    fun clean(message: String): String {
         var text = message.replace(ANSI, "").replace(LEGACY_COLOR, "")
         secrets().filter { it.length >= 8 }.forEach { text = text.replace(it, "[token]") }
         return text.replace(HEX_RUN, "[redacted]")

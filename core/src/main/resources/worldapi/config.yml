@@ -298,6 +298,13 @@ scripts:
     - java/nio/file/
     - java/nio/channels/FileChannel
 
+shell:
+  # Lets tokens with "host:execute" run shell commands in the server folder (POST /server/shell):
+  # /bin/sh on Linux and macOS, cmd.exe on Windows, as the user the server runs as. A command
+  # sees the server's environment variables, passwords in Docker's env included. The API
+  # can't change this key: only someone on the host can, here. Singleplayer worlds never run them.
+  enabled: false
+
 database:
   # Where WorldAPI keeps the event history, play sessions, the audit log, and experience totals.
   # Read at startup only: a change here takes a server restart, and /worldapi reload keeps the

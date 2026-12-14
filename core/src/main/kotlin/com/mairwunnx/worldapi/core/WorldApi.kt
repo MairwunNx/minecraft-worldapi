@@ -68,6 +68,9 @@ abstract class WorldApi(
         }
     }
 
+    /** Shell commands for POST /server/shell, their output cleaned like the console's. */
+    val shell = Shell(console::clean)
+
     /** Everyone's statistics, for leaderboards and aggregates. */
     abstract val statistics: StatsSource
 

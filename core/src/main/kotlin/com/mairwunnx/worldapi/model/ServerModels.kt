@@ -328,3 +328,30 @@ data class DatapackView(
     /** `built_in`, `world`, `server`, or `feature`, as the server tells where it came from. */
     val source: String? = null,
 )
+
+/** A command for POST /server/shell. */
+@Serializable
+data class ShellCommand(
+    /** One line or several, as the shell reads them: /bin/sh on Linux and macOS, cmd.exe on Windows. */
+    val command: String,
+    /** 1–600; the command and every process it started die after this many seconds. */
+    val timeoutSeconds: Int = 60,
+    /** A folder inside the server folder to start in, with forward slashes; the server folder itself by default. */
+    val cwd: String? = null,
+)
+
+/** What a shell command did. */
+@Serializable
+data class ShellResult(
+    /** `/bin/sh` or `cmd.exe`. */
+    val shell: String,
+    /** Absent when the command ran out of time. */
+    val exitCode: Int? = null,
+    /** stdout and stderr together, in order; when longer than 64 KiB, the first and last 32 KiB with a note where the middle was cut. Tokens are blanked. */
+    val output: String,
+    val durationMs: Long,
+    /** The command ran out of time and died, with every process it started. */
+    val timedOut: Boolean,
+    /** The middle of the output was cut. */
+    val truncated: Boolean,
+)

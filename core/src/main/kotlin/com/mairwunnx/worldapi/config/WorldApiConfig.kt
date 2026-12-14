@@ -22,6 +22,7 @@ data class WorldApiConfig(
     val limits: Limits = Limits(),
     val files: FileSettings = FileSettings(),
     val scripts: Scripts = Scripts(),
+    val shell: ShellSettings = ShellSettings(),
     val panel: PanelSettings = PanelSettings(),
     val database: DatabaseSettings = DatabaseSettings(),
     /** Anonymous usage counts to bStats; Paper only. */
@@ -402,6 +403,13 @@ data class Scripts(
         "java/nio/file/",
         "java/nio/channels/FileChannel",
     ),
+)
+
+/** POST /server/shell: commands on the host, in the server folder. */
+@Serializable
+data class ShellSettings(
+    /** Off by default, and only someone on the host turns it on: the API never reaches config.yml. host:execute is needed on top. */
+    val enabled: Boolean = false,
 )
 
 /** Where history, sessions, the audit log, and experience totals live. Read once at startup; a change takes a restart. */

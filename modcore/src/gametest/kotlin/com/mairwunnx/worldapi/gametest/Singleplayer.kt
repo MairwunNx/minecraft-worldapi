@@ -19,7 +19,7 @@ import java.nio.file.Files
 /**
  * The checks a singleplayer world must pass on either loader, called by each loader's client test: WorldAPI runs as
  * `integrated`, listens on 127.0.0.1 only, tells local clients where it is, keeps the world's data in its save, and
- * lets go of all of it when the world closes. Each check returns its problems; an empty list passes.
+ * lets go of all of it when the world closes, and runs no shell commands. Each check returns its problems; an empty list passes.
  */
 object Singleplayer {
     private val client = HttpClient.newHttpClient()
@@ -60,9 +60,14 @@ object Singleplayer {
             "lan isn't false".takeUnless { info?.get("lan")?.jsonPrimitive?.content == "false" },
             "a request to another host name got through".takeUnless { get(world, "/server", host = "evil.example:$port").statusCode() == 403 },
             "a page from another site got through".takeUnless { get(world, "/server", origin = "https://evil.example").statusCode() == 403 },
+            shell(world).let { "POST /server/shell answered ${it.statusCode()}, not 404".takeUnless { _ -> it.statusCode() == 404 } },
         )
         return world to problems
     }
+
+    /** Singleplayer has no shell: the game folder is the player's own. */
+    private fun shell(world: World) =
+        send(world, HttpRequest.newBuilder(URI.create(world.url + "/server/shell")).POST(HttpRequest.BodyPublishers.ofString("""{"command":"echo hi"}""")))
 
     /** Leaves a mark in this world: a token only it knows. */
     fun mark(world: World, name: String): List<String> {

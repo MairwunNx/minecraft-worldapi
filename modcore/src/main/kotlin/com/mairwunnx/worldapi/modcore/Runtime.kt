@@ -26,6 +26,7 @@ import com.mairwunnx.worldapi.extensions.Expansions
 import com.mairwunnx.worldapi.extensions.Extensions
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.routes.Routes
+import com.mairwunnx.worldapi.routes.SHELL_PATH
 import com.mairwunnx.worldapi.stats.Experience
 import com.mairwunnx.worldapi.stats.ModStatistics
 import com.mairwunnx.worldapi.stats.Tamed
@@ -187,8 +188,9 @@ class Runtime private constructor(
 
     private fun startHttp() {
         val settings = config.get().http
-        val endpoints = Routes.all
         val integrated = server.isSingleplayer
+        // A singleplayer world runs on the player's own machine, in their game folder: no shell there.
+        val endpoints = if (integrated) Routes.all.filterNot { it.path == SHELL_PATH } else Routes.all
         // A singleplayer world listens on this machine only, and takes the next port when another game holds it.
         val host = if (integrated) "127.0.0.1" else settings.host
         // The game tests of both loaders run at once; each takes a port of its own.
