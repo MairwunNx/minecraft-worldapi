@@ -3,11 +3,12 @@ id: doc-1
 title: Шаблон промпта задачи
 type: guide
 created_date: '2026-12-14T16:42:57Z'
+updated_date: '2026-12-14T19:40:47Z'
 ---
 Шаблон промпта для новой сессии по задаче WorldAPI. Подставьте номер задачи или уберите его.
 
 ```text
-TASK-N. Без номера бери первую задачу в To Do из milestone «4.8.0» по ordinal, у которой выполнены зависимости.
+TASK-N. Без номера бери первую задачу в To Do из milestone «4.9.0» по ordinal, у которой выполнены зависимости.
 
 Прочитай `backlog instructions overview`, `task-execution` и `task-finalization` и веди задачу по ним: In Progress, план, критерии, notes, final summary, Done.
 

@@ -4,6 +4,7 @@ title: 'Эпик: файлы и администрирование сервер�
 status: To Do
 assignee: []
 created_date: '2026-12-14T16:41:33Z'
+updated_date: '2026-12-14T19:40:47Z'
 labels:
   - epic
 milestone: m-0
@@ -37,5 +38,5 @@ ordinal: 1000
 - **Новое разрешение `host:execute`:** код на хосте, то есть команды оболочки и файлы, которые запускаются (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib). По умолчанию оно только у группы `owner`, а `admin` его не получает. Оболочку дополнительно включает ключ `shell.enabled` в config.yml (по умолчанию `false`): ни панель, ни токен его не меняют.
 - **Архив — zip:** его без сторонних программ открывают Проводник Windows, macOS и `unzip` или `tar` в Linux, а в Java он встроен (`java.util.zip`).
 - **API отдаёт JSON, компактный текст для модели делает minecraft-mcp.** Поля, которые читает панель, не убираются.
-- Каждая подзадача сама обновляет `docs/openapi.json` (`WORLDAPI_UPDATE_OPENAPI=1 ./gradlew test`), свою страницу вики и CHANGELOG.md под «## 4.8.0».
+- Каждая подзадача сама обновляет `docs/openapi.json` (`WORLDAPI_UPDATE_OPENAPI=1 ./gradlew test`), свою страницу вики и CHANGELOG.md под «## 4.9.0».
 <!-- SECTION:DESCRIPTION:END -->

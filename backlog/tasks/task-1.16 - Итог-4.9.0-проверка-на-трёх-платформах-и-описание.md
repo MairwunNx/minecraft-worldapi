@@ -1,9 +1,10 @@
 ---
 id: TASK-1.16
-title: 'Итог 4.8.0: проверка на трёх платформах и описание'
+title: 'Итог 4.9.0: проверка на трёх платформах и описание'
 status: To Do
 assignee: []
 created_date: '2026-12-14T16:41:35Z'
+updated_date: '2026-12-14T19:40:47Z'
 labels:
   - docs
 milestone: m-0
@@ -39,14 +40,14 @@ ordinal: 2600
 - **Smoke-скрипты** Paper, Fabric и NeoForge (`.claude/scripts/`): где можно, проверить новые эндпоинты. Список с глубиной, поиск, запись с `dryRun`, операции, загрузка, zip, `shell` при `shell.enabled` в тестовом конфиге, `phase: running`.
 - **Сценарий агента на локальном Paper в Docker** через curl, от начала до конца: найти `spawn-radius` → `dryRun` → запись → `apply` → перезапуск → ожидание нового `bootId` → отчёт о загрузке → `fetch` jar с Modrinth → удаление. Результат — в notes.
 - **README.md, README.RU.md и MODRINTH.md:** одна строка в «What you get» про файлы и оболочку.
-- **CHANGELOG.md:** раздел 4.8.0 — единый текст для владельцев серверов, а не список подзадач.
+- **CHANGELOG.md:** раздел 4.9.0 — единый текст для владельцев серверов, а не список подзадач.
 - **Вики:** Security (`host:execute`, `shell.enabled`, `files.hidden`, что видит `files:read` теперь), MCP. Сверить таблицы эндпоинтов с `docs/openapi.json`.
-- Сказать владельцу, что 4.8.0 готова к релизу, и что minecraft-mcp ждёт её для live-check.
+- Сказать владельцу, что 4.9.0 готова к релизу, и что minecraft-mcp ждёт её для live-check.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Smoke-скрипты трёх платформ проходят с проверками новых эндпоинтов
 - [ ] #2 Сценарий агента пройден на локальном Paper, результат в notes
-- [ ] #3 README.md, README.RU.md, MODRINTH.md, вики и CHANGELOG.md 4.8.0 описывают новое
+- [ ] #3 README.md, README.RU.md, MODRINTH.md, вики и CHANGELOG.md 4.9.0 описывают новое
 <!-- AC:END -->
