@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T16:41:34Z'
-updated_date: '2026-12-14T18:32:46Z'
+updated_date: '2026-12-14T18:35:50Z'
 labels:
   - files
 milestone: m-0
@@ -64,6 +64,8 @@ ordinal: 1800
 Решения: первая упавшая операция — ошибка всего вызова, как inOrder в minecraft-mcp; дальше 200 с ran/failed/notRun. in_use: корень, загруженный мир и папки над ним (на Paper 26.3 миры лежат в world/dimensions/minecraft/*), session.lock, plugins/, mods/, config/, libraries/ целиком. Папка с закрытым внутри (files.hidden, папка WorldAPI, ссылка наружу) отклоняется целиком file_denied. copy не копирует ссылки (link_not_copied), делает копию рядом во временной папке и переносит. Источник copy проверяется на чтение (logs/ — logs:read). ops.json, whitelist.json и banned-*.json не удаляются и не перемещаются: сервер держит их в памяти. Переименование только регистра работает через временное имя, иначе Java считает перенос выполненным. Аудит: ApiCall.audits, строка на операцию.
 Проверено: FilesTest и FileRoutesTest, ./gradlew build, paper_smoke, fabric_smoke и neoforge_smoke; на живых Paper, Fabric и NeoForge: in_use для мира, измерений, session.lock, plugins/mods/config, file_denied для данных WorldAPI, пакет с остановкой и аудит по строке, apply (plan reload на Paper, restart для config/ на модах), createFolders.
 По ходу найдено и исправлено отдельным коммитом: на NeoForge любая ошибка API отвечала 500 (StatusPages рендерил лямбду через перемещённый kotlin-reflect).
+
+Решение владельца (2026-12-14): список in_use остаётся с config/ и libraries/ сверх задачи. Инструмент для операций в minecraft-mcp делает задача парного эпика.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
