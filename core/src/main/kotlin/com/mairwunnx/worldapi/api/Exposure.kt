@@ -57,10 +57,13 @@ class Exposure(private val logger: Logger, private val quietMillis: Long = 6 * 3
          * Whether a request names the loopback in its Host, and, when a browser sent it from a page, came from a page on
          * the loopback too or from an origin `cors.allowedOrigins` names.
          */
-        fun loopbackRequest(call: ApplicationCall, allowedOrigins: List<String>): Boolean {
-            val host = call.request.headers["Host"] ?: return false
-            if (!loopbackHost(hostName(host))) return false
-            val origin = call.request.headers["Origin"]?.takeUnless { it == "null" } ?: return true
+        fun loopbackRequest(call: ApplicationCall, allowedOrigins: List<String>): Boolean =
+            loopbackRequest(call.request.headers["Host"], call.request.headers["Origin"], allowedOrigins)
+
+        fun loopbackRequest(host: String?, origin: String?, allowedOrigins: List<String>): Boolean {
+            if (host == null || !loopbackHost(hostName(host))) return false
+            if (origin == null) return true
+            // A sandboxed frame or a file:// page sends "null": it isn't on the loopback, so it counts as foreign.
             if ("*" in allowedOrigins || allowedOrigins.any { it.trimEnd('/').equals(origin.trimEnd('/'), ignoreCase = true) }) return true
             return runCatching { java.net.URI(origin).host }.getOrNull()?.let(::loopbackHost) == true
         }

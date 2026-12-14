@@ -132,9 +132,10 @@ val serverRoutes = endpoints("Server", Scope.SERVER_READ) {
         val command = request.command.trim().removePrefix("/")
         if (command.isEmpty()) badRequest("command is empty")
         if (command.length > 32_767) badRequest("command is too long")
-        refuseProtected(command)
+        // Before the refusal, so the audit log shows what was refused.
         auditTarget = command.substringBefore(' ')
         auditDetail = command
+        refuseProtected(command)
         // As the console itself, so `say` reads “[Server] …” in game; the console's answer is the output.
         val (capture, success, failure) = main {
             val capture = api.console.capture()

@@ -5,8 +5,11 @@ import com.mairwunnx.worldapi.events.Topic
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import com.mairwunnx.worldapi.api.Cidr
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.HexFormat
 import kotlin.io.path.exists
@@ -26,9 +29,28 @@ object ConfigFile {
         val created = !path.exists()
         if (created) {
             Files.createDirectories(path.parent)
-            path.writeText(defaultText().replace(TOKEN_PLACEHOLDER, newToken()))
+            writeOwnerOnly(path, defaultText().replace(TOKEN_PLACEHOLDER, newToken()))
         }
         return parse(path.readText()) to created
+    }
+
+    /**
+     * The file holds the admin token: it's written to a temporary file only the owner may read, then moved into place,
+     * so it never sits readable by others, not even half written. Where the file system knows no POSIX permissions, it's written as usual.
+     */
+    private fun writeOwnerOnly(path: Path, text: String) {
+        val temp = Files.createTempFile(path.parent, ".${path.fileName}", ".tmp")
+        try {
+            runCatching { Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------")) }
+            temp.writeText(text)
+            try {
+                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, path)
+            }
+        } finally {
+            Files.deleteIfExists(temp)
+        }
     }
 
     /** The secret config.yml's example shows, which signs nothing anyone can trust. */

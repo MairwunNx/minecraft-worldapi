@@ -84,11 +84,37 @@ object Panel {
         Principal("panel:${account.name}", auth.resolver.resolve(account.groups), "account:${account.name}")
 
     /** True without an Origin header (same-site navigation and non-browser clients) or when it names this host. */
-    fun sameOrigin(call: ApplicationCall): Boolean {
-        val origin = call.request.header(HttpHeaders.Origin) ?: return true
-        val host = call.request.header("X-Forwarded-Host") ?: call.request.header(HttpHeaders.Host) ?: return false
-        return runCatching { URI(origin).let { it.host + (if (it.port > 0) ":${it.port}" else "") } }.getOrNull()
-            ?.let { it.equals(host, ignoreCase = true) || it.substringBefore(':').equals(host.substringBefore(':'), ignoreCase = true) } == true
+    fun sameOrigin(call: ApplicationCall): Boolean =
+        sameOrigin(call.request.header(HttpHeaders.Origin), call.request.header("X-Forwarded-Host") ?: call.request.header(HttpHeaders.Host))
+
+    /**
+     * Whether [origin] names [host] on the same port. A missing port on either side is the default of the Origin's scheme,
+     * so `https://mc.example.com` matches `mc.example.com` behind a proxy, while another port on the same name is another site.
+     */
+    fun sameOrigin(origin: String?, host: String?): Boolean {
+        if (origin == null) return true
+        if (host == null) return false
+        val uri = runCatching { URI(origin) }.getOrNull() ?: return false
+        val name = uri.host ?: return false
+        val default = when (uri.scheme?.lowercase()) {
+            "https" -> 443
+            "http" -> 80
+            else -> return false
+        }
+        val (hostName, hostPort) = splitHost(host.substringBefore(',').trim()) ?: return false
+        return name.removePrefix("[").removeSuffix("]").equals(hostName, ignoreCase = true) &&
+            (uri.port.takeIf { it > 0 } ?: default) == (hostPort ?: default)
+    }
+
+    /** `name:port`, `[::1]:port`, or a name alone, into the bare name and the port; null when the port isn't a number. */
+    private fun splitHost(header: String): Pair<String, Int?>? {
+        val (name, port) = when {
+            header.startsWith("[") -> header.substringAfter('[').substringBefore(']') to header.substringAfter("]", "").removePrefix(":").ifEmpty { null }
+            header.count { it == ':' } == 1 -> header.substringBefore(':') to header.substringAfter(':')
+            else -> header to null
+        }
+        if (port == null) return name to null
+        return port.toIntOrNull()?.takeIf { it in 1..65_535 }?.let { name to it }
     }
 
     fun authRoutes(route: Route, http: HttpServer<*>, api: WorldApi) = with(route) {

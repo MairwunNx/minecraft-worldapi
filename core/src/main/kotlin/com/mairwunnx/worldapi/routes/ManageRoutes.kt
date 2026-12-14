@@ -63,6 +63,9 @@ val manageRoutes = endpoints("Access control", Scope.TOKENS_MANAGE) {
     delete("/tokens/{name}", "Revoke a token made in game or here", Scope.TOKENS_MANAGE, description = "Tokens in config.yml change only there.") {
         val name = path("name")
         if (config.auth.tokens.any { it.name == name }) badRequest("$name lives in config.yml; remove it there and run /worldapi reload", "config_token")
+        val token = api.tokens.tokens.firstOrNull { it.name == name } ?: notFound("token_not_found", "No issued token $name")
+        // Revoking takes as much as making, as for accounts. A group config.yml dropped since grants nothing, so it can't block this.
+        checkGrant(token.scopes.filter(config.auth.resolver::contains))
         auditTarget = name
         if (!api.tokens.revoke(name)) notFound("token_not_found", "No issued token $name")
     }

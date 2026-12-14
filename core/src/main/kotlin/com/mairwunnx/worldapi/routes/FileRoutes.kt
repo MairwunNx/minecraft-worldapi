@@ -166,20 +166,29 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
 
 /** Logs need logs:read and the rest files:read; listing the server folder itself needs either. */
 private fun ApiCall<*>.requireAccess(files: ServerFiles, path: String) {
-    val clean = path.trim().replace('\\', '/').trim('/')
-    val logs = clean == "logs" || clean.startsWith("logs/")
+    // Classify the resolved path, not the client's spelling: "./logs" and "LOGS" on a case-insensitive disk are logs too.
+    val relative = files.relative(files.resolve(path, Access.READ))
     when {
-        clean.isEmpty() -> if (!principal.has(Scope.FILES_READ)) require(Scope.LOGS_READ)
-        logs -> require(Scope.LOGS_READ)
+        relative.isEmpty() -> if (!principal.has(Scope.FILES_READ)) require(Scope.LOGS_READ)
+        underLogs(relative) -> require(Scope.LOGS_READ)
         else -> require(Scope.FILES_READ)
     }
-    files.resolve(path, Access.READ)
 }
+
+/** Whether a path relative to the server folder lies in logs/, in any letter case. */
+internal fun underLogs(relative: String): Boolean = relative.lowercase().let { it == "logs" || it.startsWith("logs/") }
+
+/**
+ * Files as strong as the console: ops.json makes operators, who run every command (the same as PATCH /server/ops),
+ * and Bukkit grants the permission nodes in permissions.yml, worldapi.* among them. Any letter case, for case-insensitive disks.
+ */
+internal fun needsConsole(relative: String): Boolean = relative.lowercase() in CONSOLE_FILES
+
+private val CONSOLE_FILES = setOf("ops.json", "permissions.yml")
 
 private suspend fun ApiCall<*>.save(files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String): FileWritten {
     val relative = files.relative(file)
-    // ops.json makes operators, who run every command: the same as PATCH /server/ops.
-    if (relative == "ops.json") require(Scope.SERVER_CONSOLE)
+    if (needsConsole(relative)) require(Scope.SERVER_CONSOLE)
     if (relative in api.listFiles) return applyList(files, file, before, after, expected, action)
     val written = files.write(file, after, expected, config.limits.fileBackups)
     val (added, removed) = lineDiff(before, after)
