@@ -11,6 +11,14 @@ class ApiCall<out A : WorldApi>(val call: ApplicationCall, val endpoint: Endpoin
     var auditTarget: String? = null
     var auditDetail: String? = null
 
+    /**
+     * Lines for the audit log in place of the call's own one, for a call that does several things, each with its target,
+     * detail, and status; a null status takes the call's.
+     */
+    val audits = ArrayList<Audit>()
+
+    class Audit(val target: String?, val detail: String?, val status: Int? = null)
+
     /** False once a write changed nothing on purpose, such as a dry run, so the audit log keeps only what happened. */
     var audited = true
 

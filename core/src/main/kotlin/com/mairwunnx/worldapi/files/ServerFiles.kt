@@ -9,6 +9,8 @@ import java.io.BufferedReader
 import java.io.InputStream
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -411,15 +413,16 @@ class ServerFiles(
      * one is written to a temporary file and moved into place, so a crash never leaves half a file.
      */
     @Synchronized
-    fun write(path: Path, content: String, expectedSha256: String?, keep: Int): Written {
-        val created = check(path, expectedSha256)
+    fun write(path: Path, content: String, expectedSha256: String?, keep: Int, createFolders: Boolean = false): Written {
+        val created = check(path, expectedSha256, createFolders)
+        if (created && createFolders) mkdir(path.parent)
         val backup = if (created) null else backup(path, keep)
         val bytes = content.toByteArray(StandardCharsets.UTF_8)
         val temporary = path.resolveSibling(".${path.name}.worldapi.tmp")
         Files.write(temporary, bytes)
         try {
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+        } catch (_: AtomicMoveNotSupportedException) {
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
         }
         return Written(sha256(bytes), bytes.size.toLong(), backup?.let { backups.parent.relativize(it).toString().replace('\\', '/') }, created)
@@ -427,15 +430,21 @@ class ServerFiles(
 
     /**
      * Checks that a write of [path] could go ahead, writing nothing: the file is still as the client read it
-     * ([expectedSha256]), and a new file's folder exists. Answers whether the write would create the file.
+     * ([expectedSha256]), and a new file's folder exists, or with [createFolders] could be made. Answers whether the write would create the file.
      */
-    fun check(path: Path, expectedSha256: String?): Boolean {
+    fun check(path: Path, expectedSha256: String?, createFolders: Boolean = false): Boolean {
         val current = sha256(path)
         if (expectedSha256 != null && !expectedSha256.equals(current ?: "", ignoreCase = true)) {
             conflict("file_changed", "${relative(path)} changed since you read it (sha256 ${current ?: "none: the file doesn't exist"}); read it again")
         }
         val created = current == null
-        if (created && !path.parent.isDirectory()) badRequest("The folder ${relative(path.parent)} doesn't exist", "folder_not_found")
+        if (created && !path.parent.isDirectory()) {
+            if (!createFolders) badRequest("The folder ${relative(path.parent)} doesn't exist; send createFolders: true to make it", "folder_not_found")
+            generateSequence(path.parent) { it.parent }.takeWhile { !Files.exists(it, LinkOption.NOFOLLOW_LINKS) }.firstOrNull { readOnlyReason(it) != null }
+                ?.let { forbidden("${relative(it)} can't be made: ${readOnlyReason(it)!!.replaceFirstChar(Char::lowercase)}") }
+            generateSequence(path.parent) { it.parent }.firstOrNull { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }?.takeIf { !it.isDirectory() }
+                ?.let { conflict("file_exists", "${relative(it)} is a file, so no folder can go there") }
+        }
         return created
     }
 
@@ -451,6 +460,214 @@ class ServerFiles(
         Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING)
         Files.list(folder).use { stream -> stream.toList() }.sortedByDescending { it.name }.drop(keep).forEach { Files.deleteIfExists(it) }
         return target
+    }
+
+    // ---- Moving, copying, deleting, and making folders ----
+
+    /**
+     * What one operation did: files and folders it touched, their bytes, and with [backup] where the text of a deleted
+     * or replaced file went. [permanent] says something went for good: a folder, a binary, or a file over the backup limit.
+     */
+    class Done(val files: Int, val folders: Int, val bytes: Long, val backup: String?, val permanent: Boolean, val created: Boolean = true)
+
+    /**
+     * What may never be deleted, moved, or replaced while the server runs, and why: the server folder, a loaded world and
+     * the folders holding one, a world's `session.lock`, and the folders of plugins, mods, configs, and libraries as a whole.
+     * [worlds] are the loaded worlds' folders.
+     */
+    fun inUse(path: Path, worlds: List<Path>): String? {
+        val normal = path.toAbsolutePath().normalize()
+        if (normal == root) return "it's the server folder"
+        val real = realOrNormal(normal)
+        worlds.map(::realOrNormal).firstOrNull { it.startsWith(real) }?.let { world ->
+            return if (world == real) "the server has this world loaded" else "it holds ${relative(world).ifEmpty { world.name }}, a world the server has loaded"
+        }
+        if (normal.name.equals("session.lock", ignoreCase = true)) return "it's a world's lock file, which the running server holds"
+        PROTECTED[relative(normal).lowercase()]?.let { return it }
+        return null
+    }
+
+    private fun realOrNormal(path: Path): Path = runCatching { path.toRealPath() }.getOrElse { path.toAbsolutePath().normalize() }
+
+    private fun requireFree(path: Path, worlds: List<Path>) {
+        inUse(path, worlds)?.let { conflict("in_use", "${relative(path).ifEmpty { "The server folder" }} can't be deleted, moved, or replaced: $it") }
+    }
+
+    /** Makes [folder] and every folder on the way to it; each new one must be writable. Answers whether it made [folder]. */
+    @Synchronized
+    fun mkdir(folder: Path): Done {
+        if (Files.isDirectory(folder)) return Done(0, 0, 0, null, false, created = false)
+        val missing = generateSequence(folder) { it.parent }.takeWhile { !Files.exists(it, LinkOption.NOFOLLOW_LINKS) }.toList().asReversed()
+        missing.firstOrNull { readOnlyReason(it) != null }?.let { forbidden("${relative(it)} can't be made: ${readOnlyReason(it)!!.replaceFirstChar(Char::lowercase)}") }
+        val blocker = generateSequence(folder) { it.parent }.firstOrNull { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
+        if (blocker != null && !blocker.isDirectory()) conflict("file_exists", "${relative(blocker)} is a file, so no folder can go there")
+        missing.forEach { Files.createDirectory(it) }
+        return Done(0, missing.size, 0, null, false)
+    }
+
+    /**
+     * Deletes a file, or with [recursive] a folder and everything inside. A text file up to [maxBackupBytes] goes to the
+     * backups first, the last [keep] per file; a folder or a binary goes for good. [program] runs before anything happens
+     * when a program would go, to check host:execute.
+     */
+    @Synchronized
+    fun delete(path: Path, recursive: Boolean, worlds: List<Path>, keep: Int, maxBackupBytes: Long, program: () -> Unit, lists: Set<String> = emptySet()): Done {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) notFound("file_not_found", "No file or folder ${relative(path)}")
+        requireFree(path, worlds)
+        val folder = Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+        if (folder && !recursive) badRequest("${relative(path)} is a folder; send recursive: true to delete it and everything inside", "folder_not_empty")
+        val entries = contents(path)
+        entries.forEach { checkMovable(it, lists) }
+        if (entries.any { !it.isDirectory() && program(it) }) program()
+        if (!folder) {
+            val size = runCatching { Files.size(path) }.getOrDefault(0L)
+            val backup = if (!Files.isSymbolicLink(path) && size <= maxBackupBytes && !binary(path)) backup(path, keep) else null
+            Files.delete(path)
+            return Done(1, 0, size, backup?.let { backups.parent.relativize(it).toString().replace('\\', '/') }, backup == null)
+        }
+        var files = 0
+        var folders = 0
+        var bytes = 0L
+        entries.asReversed().forEach {
+            if (Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS)) folders++ else { files++; bytes += runCatching { Files.size(it) }.getOrDefault(0L) }
+            Files.delete(it)
+        }
+        return Done(files, folders, bytes, null, true)
+    }
+
+    /**
+     * Moves or renames [from] to [to], a file or a folder with everything inside. [to] is the new path itself, not a folder
+     * to move into. With [overwrite], a file at [to] is replaced, its text kept in the backups as [delete] would; a folder
+     * never is. A folder that can't be renamed in one step, as across disks, is copied and then deleted.
+     */
+    @Synchronized
+    fun move(from: Path, to: Path, overwrite: Boolean, worlds: List<Path>, keep: Int, maxBackupBytes: Long, program: () -> Unit, lists: Set<String> = emptySet()): Done {
+        if (!Files.exists(from, LinkOption.NOFOLLOW_LINKS)) notFound("file_not_found", "No file or folder ${relative(from)}")
+        requireFree(from, worlds)
+        if (to.startsWith(from) && to != from) badRequest("${relative(from)} can't move into itself", "invalid_path")
+        val sameFile = Files.exists(to, LinkOption.NOFOLLOW_LINKS) && runCatching { Files.isSameFile(from, to) }.getOrDefault(false)
+        if (to == from || sameFile && from.name == to.name) badRequest("${relative(from)} is already there", "invalid_path")
+        val entries = contents(from)
+        entries.forEach { checkMovable(it, lists); checkTarget(to.resolve(from.relativize(it).toString()).normalize(), lists) }
+        if (entries.any { !it.isDirectory() && program(it) } || !from.isDirectory() && program(to)) program()
+        // A new name in another letter case, on a disk that ignores case, is the same file: only its name changes.
+        val replaced = if (sameFile) null else replaceable(to, overwrite, worlds, keep, maxBackupBytes)
+        requireParent(to)
+        val counted = count(entries)
+        try {
+            if (sameFile) {
+                // Java treats a rename to the same file as done already: go through a temporary name.
+                val temporary = from.resolveSibling(".${from.name}.worldapi.tmp")
+                Files.move(from, temporary)
+                Files.move(temporary, to)
+            } else {
+                Files.move(from, to, *if (overwrite) arrayOf(StandardCopyOption.REPLACE_EXISTING) else emptyArray())
+            }
+        } catch (_: DirectoryNotEmptyException) {
+            // A folder on another disk: copy it beside the target, put it in place, then delete the original.
+            copyInto(from, to, entries)
+            entries.asReversed().forEach { Files.delete(it) }
+        }
+        return Done(counted.first, counted.second, counted.third, replaced?.second, replaced?.first ?: false)
+    }
+
+    /**
+     * Copies [from] to [to], a file or a folder with everything inside, up to [maxBytes] in all, checked before anything
+     * is copied. The copy is made beside [to] and put in place at once, so a failure leaves nothing half copied.
+     * [overwrite] replaces a file as [move] does. Links aren't copied, and nothing [denied] or a program without [program]'s
+     * permission is either: the whole copy is refused.
+     */
+    @Synchronized
+    fun copy(from: Path, to: Path, overwrite: Boolean, worlds: List<Path>, keep: Int, maxBackupBytes: Long, maxBytes: Long, program: () -> Unit, lists: Set<String> = emptySet()): Done {
+        if (!Files.exists(from, LinkOption.NOFOLLOW_LINKS)) notFound("file_not_found", "No file or folder ${relative(from)}")
+        if (to.startsWith(from)) badRequest("${relative(from)} can't be copied into itself", "invalid_path")
+        val entries = contents(from)
+        entries.forEach { entry ->
+            if (Files.isSymbolicLink(entry)) badRequest("${relative(entry)} is a link, which WorldAPI doesn't copy", "link_not_copied")
+            checkTarget(to.resolve(from.relativize(entry).toString()).normalize(), lists)
+        }
+        val counted = count(entries)
+        if (counted.third > maxBytes) badRequest("${relative(from)} holds ${counted.third} bytes; one copy may take limits.maxCopyBytes, $maxBytes", "too_large")
+        if (entries.any { !it.isDirectory() && program(it) } || !from.isDirectory() && program(to)) program()
+        val replaced = replaceable(to, overwrite, worlds, keep, maxBackupBytes)
+        requireParent(to)
+        copyInto(from, to, entries)
+        return Done(counted.first, counted.second, counted.third, replaced?.second, replaced?.first ?: false)
+    }
+
+    /** [path] and everything inside it, a folder before what it holds; links aren't followed. Refused when anything inside is [denied]. */
+    private fun contents(path: Path): List<Path> {
+        val all = Files.walk(path).use { it.toList() }
+        val denied = all.count { denied(it) || Files.isSymbolicLink(it) && !linkStaysInside(it) }
+        if (denied > 0) forbidden("${relative(path)} holds $denied ${if (denied == 1) "file" else "files"} WorldAPI doesn't share, so it can't be moved, copied, or deleted as a whole")
+        return all
+    }
+
+    /** A file a move or a delete takes away must be writable, and not one of the lists the server keeps in memory. */
+    private fun checkMovable(path: Path, lists: Set<String>) {
+        readOnlyReason(path)?.let { forbidden("${relative(path)} can't be moved or deleted: ${it.replaceFirstChar(Char::lowercase)}") }
+        if (relative(path).lowercase() in lists) forbidden("${relative(path)} is a list the server keeps in memory and saves over any change; edit it with /files/write")
+    }
+
+    /** Where a move or a copy writes must be writable too, for each file it would make. */
+    private fun checkTarget(path: Path, lists: Set<String>) {
+        readOnlyReason(path)?.let { forbidden("${relative(path)} can't be written: ${it.replaceFirstChar(Char::lowercase)}") }
+        if (relative(path).lowercase() in lists) forbidden("${relative(path)} is a list the server keeps in memory; write it with /files/write")
+    }
+
+    /**
+     * Makes room at [to] for a move or a copy: nothing there is fine; a file goes with [overwrite], its text to the backups
+     * when it's small enough. Answers whether something went for good, and the backup, or null when nothing was there.
+     */
+    private fun replaceable(to: Path, overwrite: Boolean, worlds: List<Path>, keep: Int, maxBackupBytes: Long): Pair<Boolean, String?>? {
+        if (!Files.exists(to, LinkOption.NOFOLLOW_LINKS)) return null
+        requireFree(to, worlds)
+        if (Files.isDirectory(to, LinkOption.NOFOLLOW_LINKS)) conflict("file_exists", "${relative(to)} is a folder already; pick a new path, or delete it first")
+        if (!overwrite) conflict("file_exists", "${relative(to)} exists; send overwrite: true to replace it")
+        val backup = if (!Files.isSymbolicLink(to) && Files.size(to) <= maxBackupBytes && !binary(to)) backup(to, keep) else null
+        Files.delete(to)
+        return (backup == null) to backup?.let { backups.parent.relativize(it).toString().replace('\\', '/') }
+    }
+
+    private fun requireParent(to: Path) {
+        if (!to.parent.isDirectory()) notFound("folder_not_found", "The folder ${relative(to.parent)} doesn't exist; make it with a mkdir operation first")
+    }
+
+    /** Files, folders, and bytes among [entries]. */
+    private fun count(entries: List<Path>): Triple<Int, Int, Long> {
+        var files = 0
+        var folders = 0
+        var bytes = 0L
+        entries.forEach {
+            if (Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS)) folders++ else { files++; bytes += runCatching { Files.size(it) }.getOrDefault(0L) }
+        }
+        return Triple(files, folders, bytes)
+    }
+
+    /** Copies [entries], [from] and what it holds, beside [to] under a temporary name, then moves the copy into place. */
+    private fun copyInto(from: Path, to: Path, entries: List<Path>) {
+        val temporary = to.resolveSibling(".${to.name}.worldapi.tmp")
+        deleteTree(temporary)
+        try {
+            for (entry in entries) {
+                val target = temporary.resolve(from.relativize(entry).toString())
+                if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(target)
+                else Files.copy(entry, target, StandardCopyOption.COPY_ATTRIBUTES, LinkOption.NOFOLLOW_LINKS)
+            }
+            try {
+                Files.move(temporary, to, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, to)
+            }
+        } catch (error: Exception) {
+            runCatching { deleteTree(temporary) }
+            throw error
+        }
+    }
+
+    private fun deleteTree(path: Path) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walk(path).use { it.toList() }.asReversed().forEach { Files.deleteIfExists(it) }
     }
 
     // ---- Listing ----
@@ -658,6 +875,14 @@ class ServerFiles(
 
         /** Files that run as code: plugins and mods, classes, scripts, and native libraries. */
         val PROGRAMS = setOf("jar", "class", "sh", "bat", "cmd", "ps1", "exe", "so", "dll", "dylib")
+
+        /** Top folders that can't go as a whole while the server runs, and why. */
+        private val PROTECTED = mapOf(
+            "plugins" to "it holds every plugin and its data",
+            "mods" to "it holds every mod",
+            "config" to "it holds the server's and the mods' configs",
+            "libraries" to "it holds the libraries the server starts with",
+        )
 
         /** Files the server writes by itself; ops, the whitelist, and bans instead go through [ServerLists]. */
         private val SERVER_OWNED = setOf("usercache.json", "version_history.json")

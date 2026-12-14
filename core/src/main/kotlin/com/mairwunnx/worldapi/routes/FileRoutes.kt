@@ -2,11 +2,12 @@ package com.mairwunnx.worldapi.routes
 
 import com.mairwunnx.worldapi.api.ApiCall
 import com.mairwunnx.worldapi.api.ApiException
-import com.mairwunnx.worldapi.api.SyntaxError
+import com.mairwunnx.worldapi.api.ErrorDetail
 import com.mairwunnx.worldapi.api.Scope
-import com.mairwunnx.worldapi.api.endpoints
+import com.mairwunnx.worldapi.api.SyntaxError
 import com.mairwunnx.worldapi.api.badRequest
 import com.mairwunnx.worldapi.api.boolean
+import com.mairwunnx.worldapi.api.endpoints
 import com.mairwunnx.worldapi.api.integer
 import com.mairwunnx.worldapi.api.string
 import com.mairwunnx.worldapi.files.ConfigValues
@@ -15,27 +16,39 @@ import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
 import com.mairwunnx.worldapi.files.Syntax
 import com.mairwunnx.worldapi.files.TextDiff
+import com.mairwunnx.worldapi.model.ApplyChange
 import com.mairwunnx.worldapi.model.ConfigFiles
 import com.mairwunnx.worldapi.model.ExtensionCount
-import com.mairwunnx.worldapi.model.FolderSummary
 import com.mairwunnx.worldapi.model.FileContent
 import com.mairwunnx.worldapi.model.FileEdit
 import com.mairwunnx.worldapi.model.FileEntry
 import com.mairwunnx.worldapi.model.FileList
+import com.mairwunnx.worldapi.model.FileOp
+import com.mairwunnx.worldapi.model.FileOperation
+import com.mairwunnx.worldapi.model.FileOperationDone
+import com.mairwunnx.worldapi.model.FileOperationFailed
+import com.mairwunnx.worldapi.model.FileOperations
+import com.mairwunnx.worldapi.model.FileOperationsDone
 import com.mairwunnx.worldapi.model.FileSearch
-import com.mairwunnx.worldapi.model.FoundFile
-import com.mairwunnx.worldapi.model.FoundLine
 import com.mairwunnx.worldapi.model.FileSet
 import com.mairwunnx.worldapi.model.FileWrite
 import com.mairwunnx.worldapi.model.FileWritten
+import com.mairwunnx.worldapi.model.FolderSummary
+import com.mairwunnx.worldapi.model.FoundFile
+import com.mairwunnx.worldapi.model.FoundLine
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import kotlin.io.path.fileSize
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val ACCESS = "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. " +
     "WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared."
@@ -201,14 +214,48 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         }
     }
 
-    put<FileWrite, FileWritten>("/files/write", "Create a file or replace it whole", Scope.FILES_WRITE, description = "$ACCESS $WRITES") { request ->
+    put<FileWrite, FileWritten>(
+        "/files/write", "Create a file or replace it whole", Scope.FILES_WRITE,
+        description = "A new file's folder must exist, or send `createFolders: true` to make the folders on the way. $ACCESS $WRITES",
+    ) { request ->
         if (request.dryRun) auditDetail = "dry run"
         val files = api.files
         val file = requireWritable(files, request.path)
         withContext(Dispatchers.IO) {
             val before = if (file.isRegularFile()) files.text(file) else ""
-            save(files, file, before, request.content, request.expectedSha256, "write", request.dryRun, request.force)
+            save(files, file, before, request.content, request.expectedSha256, "write", request.dryRun, request.force, request.createFolders)
         }
+    }
+
+    post<FileOperations, FileOperationsDone>("/files/operations", "Move, rename, copy, or delete files and folders, and make folders", Scope.FILES_WRITE, description = OPERATIONS) { request ->
+        if (request.operations.size !in 1..50) badRequest("Send 1 to 50 operations")
+        val files = api.files
+        val worlds = api.worldFolders()
+        val ran = ArrayList<FileOperationDone>()
+        for ((index, operation) in request.operations.withIndex()) {
+            val target = operation.path + (operation.to?.let { " → $it" } ?: "")
+            val name = operation.op.name.lowercase()
+            try {
+                val done = operate(files, operation, worlds)
+                ran += done
+                audits += ApiCall.Audit(done.path + (done.to?.let { " → $it" } ?: ""), auditLine(done))
+            } catch (thrown: Exception) {
+                val error = thrown as? ApiException ?: diskError(files, thrown) ?: throw thrown
+                // The first one failing changed nothing, so the call fails as a whole, like any other write.
+                if (index == 0) {
+                    auditTarget = target
+                    auditDetail = name
+                    throw error
+                }
+                audits += ApiCall.Audit(target, "$name: ${error.code}", error.status.value)
+                return@post FileOperationsDone(
+                    ran,
+                    FileOperationFailed(operation.op, operation.path, operation.to, error.status.value, ErrorDetail(error.code, error.message, error.syntax, error.edit)),
+                    request.operations.drop(index + 1),
+                )
+            }
+        }
+        FileOperationsDone(ran)
     }
 
     post<FileEdit, FileWritten>(
@@ -266,6 +313,95 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
     }
 }
 
+private const val OPERATIONS = "Runs `operations`, 1 to 50, in order: `move` (a rename is a move within the same folder), `copy`, `delete`, and `mkdir`. " +
+    "`to` is the new path itself, not a folder to put it in, and its folder must exist: make it with a `mkdir` first, which makes every folder on the way. " +
+    "A file at `to` stays unless `overwrite`, and a folder there always does (409 file_exists). The first failure stops the rest: the answer lists what `ran`, " +
+    "what `failed` with its error, and what didn't run (`notRun`). When the first one fails, nothing changed, and the call answers with its error. " +
+    "`delete` takes a folder only with `recursive: true`. Before a file is deleted or replaced, its text, up to limits.maxBackupBytes, goes to WorldAPI's backups; " +
+    "folders, binaries, and larger files go for good, and the answer says so with `permanent`. A `copy` takes a folder with everything inside, up to limits.maxCopyBytes " +
+    "(400 too_large before anything is copied), makes it beside `to`, and puts it in place at once. Links aren't copied. " +
+    "Never deleted, moved, or replaced while the server runs (409 in_use, with the reason): the server folder, a loaded world and the folders holding one, " +
+    "a world's session.lock, and plugins/, mods/, config/, and libraries/ as a whole. Both paths must be writable, and so must every file inside a folder: " +
+    "a folder holding anything WorldAPI doesn't share can't go as a whole. A copy's source only needs to be readable: logs/ with logs:read. " +
+    "ops.json, whitelist.json, and banned-*.json stay where they are: the server keeps them in memory, so change them with /files/write. " +
+    "Needs files:write; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib), moved, copied, deleted, or made by a rename, need host:execute too, " +
+    "and ops.json and permissions.yml server:console. Each operation answers with `apply` when a rule knows its files, and leaves its own line in the audit log."
+
+/** A disk error as an operation's answer, its paths relative to the server folder; null for anything else. */
+private fun diskError(files: ServerFiles, error: Exception): ApiException? {
+    if (error !is IOException) return null
+    val text = (error.message ?: "").replace(files.root.toString() + File.separator, "").replace(files.root.toString(), ".")
+    return when (error) {
+        is FileAlreadyExistsException -> ApiException(HttpStatusCode.Conflict, "file_exists", "$text exists already")
+        is NoSuchFileException -> ApiException(HttpStatusCode.NotFound, "file_not_found", "No file or folder $text")
+        is AccessDeniedException -> ApiException(HttpStatusCode.Forbidden, "disk_denied", "The system doesn't let the server change $text")
+        else -> ApiException(HttpStatusCode.InternalServerError, "disk_error", "${error.javaClass.simpleName}: $text")
+    }
+}
+
+/** One operation, checked and run: the paths, the permissions, and the rules in [ServerFiles]. */
+private suspend fun ApiCall<*>.operate(files: ServerFiles, operation: FileOperation, worlds: List<Path>): FileOperationDone {
+    val limits = config.limits
+    val lists = api.listFiles.map(String::lowercase).toSet()
+    val program = { require(Scope.HOST_EXECUTE) }
+    val to = operation.to
+    if (operation.op == FileOp.MOVE || operation.op == FileOp.COPY) {
+        if (to == null) badRequest("${operation.op.name.lowercase()} needs to: the new path")
+    } else if (to != null) {
+        badRequest("${operation.op.name.lowercase()} takes no to")
+    }
+    fun write(path: String): Path = files.resolve(path, Access.WRITE).also { if (needsConsole(files.relative(it))) require(Scope.SERVER_CONSOLE) }
+    return when (operation.op) {
+        FileOp.MKDIR -> {
+            val folder = write(operation.path)
+            val done = withContext(Dispatchers.IO) { files.mkdir(folder) }
+            done(operation, files.relative(folder), null, done, null, if (done.created) "Made the folder." else "The folder was there already.")
+        }
+        FileOp.DELETE -> {
+            val path = write(operation.path)
+            val relative = files.relative(path)
+            val done = withContext(Dispatchers.IO) { files.delete(path, operation.recursive, worlds, limits.fileBackups, limits.maxBackupBytes, program, lists) }
+            done(operation, relative, null, done, api.applyFor(path, relative), if (done.backup != null) "Deleted; its text is in WorldAPI's backups." else "Deleted for good: $NO_BACKUP")
+        }
+        FileOp.MOVE -> {
+            val from = write(operation.path)
+            val target = write(to!!)
+            val done = withContext(Dispatchers.IO) { files.move(from, target, operation.overwrite, worlds, limits.fileBackups, limits.maxBackupBytes, program, lists) }
+            val apply = api.applyFor(target, files.relative(target)) ?: api.applyFor(from, files.relative(from))
+            done(operation, files.relative(from), files.relative(target), done, apply, "Moved." + replaced(done))
+        }
+        FileOp.COPY -> {
+            requireAccess(files, operation.path)
+            val from = files.resolve(operation.path, Access.READ)
+            val target = write(to!!)
+            val done = withContext(Dispatchers.IO) { files.copy(from, target, operation.overwrite, worlds, limits.fileBackups, limits.maxBackupBytes, limits.maxCopyBytes, program, lists) }
+            done(operation, files.relative(from), files.relative(target), done, api.applyFor(target, files.relative(target)), "Copied." + replaced(done))
+        }
+    }
+}
+
+private const val NO_BACKUP = "WorldAPI keeps no backup of folders, binary files, or files over limits.maxBackupBytes."
+
+private fun replaced(done: ServerFiles.Done) = when {
+    done.backup != null -> " The file it replaced is in WorldAPI's backups."
+    done.permanent -> " The file it replaced went for good: $NO_BACKUP"
+    else -> ""
+}
+
+private fun done(operation: FileOperation, path: String, to: String?, done: ServerFiles.Done, apply: ApplyChange?, note: String) =
+    FileOperationDone(operation.op, path, to, done.files, done.folders, done.bytes, done.created.takeIf { operation.op == FileOp.MKDIR }, done.backup, done.permanent, apply, note)
+
+private fun auditLine(done: FileOperationDone) = buildString {
+    append(done.op.name.lowercase())
+    if (done.op == FileOp.MKDIR) {
+        if (done.created == false) append(", there already")
+        return@buildString
+    }
+    append(": ${done.files} files, ${done.folders} folders, ${done.bytes} bytes")
+    if (done.backup != null) append(", backup ${done.backup}")
+    if (done.permanent) append(", for good")
+}
+
 /** How long one GET /files/search may run. */
 private const val SEARCH_NANOS = 10_000_000_000L
 
@@ -313,6 +449,7 @@ private val CONSOLE_FILES = setOf("ops.json", "permissions.yml")
 
 private suspend fun ApiCall<*>.save(
     files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String, dryRun: Boolean, force: Boolean,
+    createFolders: Boolean = false,
 ): FileWritten {
     val relative = files.relative(file)
     auditTarget = relative
@@ -323,7 +460,7 @@ private suspend fun ApiCall<*>.save(
     val apply = api.applyFor(file, relative)
     if (relative in api.listFiles) return applyList(files, file, before, after, expected, action, dryRun).copy(apply = apply, checkedAs = checkedAs, warnings = warnings)
     if (dryRun) {
-        val created = files.check(file, expected)
+        val created = files.check(file, expected, createFolders)
         val bytes = after.toByteArray(Charsets.UTF_8)
         val diff = TextDiff.unified(before, after, relative, created)
         // A dry run changes nothing, so the audit log keeps it only when it was refused.
@@ -332,7 +469,7 @@ private suspend fun ApiCall<*>.save(
             "A dry run: nothing was written. Send the same request without dryRun to write it.", apply, diff.text, diff.truncated, dryRun = true,
             checkedAs = checkedAs, warnings = warnings)
     }
-    val written = files.write(file, after, expected, config.limits.fileBackups)
+    val written = files.write(file, after, expected, config.limits.fileBackups, createFolders)
     val diff = TextDiff.unified(before, after, relative, written.created)
     auditDetail = "$action: +${diff.added} -${diff.removed} lines"
     return FileWritten(relative, written.sha256, written.size, written.created, written.backup, diff.added, diff.removed, if (apply == null) api.configNote else "Saved.",

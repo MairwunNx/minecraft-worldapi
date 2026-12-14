@@ -345,4 +345,94 @@ class FileRoutesTest {
         assertFalse("apply" in notes)
         assertEquals(fake.api.configNote, notes["note"]!!.jsonPrimitive.content)
     }
+
+    private suspend fun ApplicationTestBuilder.operations(token: String, vararg operations: String) =
+        send(token, "POST", "operations", """{"operations":[${operations.joinToString(",")}]}""")
+
+    @Test
+    fun `operations run in order, stop at the first failure, and leave a line each in the audit log`() = test { fake ->
+        fake.root.resolve("plugins/Foo").createDirectories().resolve("config.yml").writeText("a: 1\n")
+        val response = operations(
+            writer,
+            """{"op":"mkdir","path":"plugins/Foo/old"}""",
+            """{"op":"move","path":"plugins/Foo/config.yml","to":"plugins/Foo/old/config.yml"}""",
+            """{"op":"copy","path":"plugins/Foo/old","to":"plugins/Foo/copy"}""",
+            """{"op":"delete","path":"plugins/Foo/missing.yml"}""",
+            """{"op":"delete","path":"plugins/Foo/old","recursive":true}""",
+        )
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = json(response.bodyAsText())
+        assertEquals(listOf("mkdir", "move", "copy"), body["ran"]!!.jsonArray.map { it.jsonObject["op"]!!.jsonPrimitive.content })
+        val failed = body["failed"]!!.jsonObject
+        assertEquals("404", failed["status"]!!.jsonPrimitive.content)
+        assertEquals("file_not_found", failed["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
+        assertEquals(listOf("plugins/Foo/old"), body["notRun"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content })
+        assertTrue(Files.exists(fake.root.resolve("plugins/Foo/old/config.yml")))
+        assertEquals("a: 1\n", fake.root.resolve("plugins/Foo/copy/config.yml").readText())
+
+        val audit = fake.history.auditLog(null, 50, null).map { Triple(it.entry.target, it.entry.status, it.entry.detail) }.reversed()
+        assertEquals(
+            listOf(
+                Triple("plugins/Foo/old", 200, "mkdir"),
+                Triple("plugins/Foo/config.yml → plugins/Foo/old/config.yml", 200, "move: 1 files, 0 folders, 5 bytes"),
+                Triple("plugins/Foo/old → plugins/Foo/copy", 200, "copy: 1 files, 1 folders, 5 bytes"),
+                Triple("plugins/Foo/missing.yml", 404, "delete: file_not_found"),
+            ),
+            audit,
+        )
+    }
+
+    @Test
+    fun `a first operation that fails fails the call, and a deleted file goes to the backups`() = test { fake ->
+        fake.root.resolve("notes.txt").writeText("hello")
+        val refused = operations(writer, """{"op":"delete","path":"plugins","recursive":true}""", """{"op":"delete","path":"notes.txt"}""")
+        assertEquals(HttpStatusCode.Conflict, refused.status)
+        assertEquals("in_use", code(refused.bodyAsText()))
+        assertTrue(Files.exists(fake.root.resolve("notes.txt")))
+        val deleted = json(operations(writer, """{"op":"delete","path":"notes.txt"}""").bodyAsText())["ran"]!!.jsonArray.single().jsonObject
+        assertEquals("false", deleted["permanent"]?.jsonPrimitive?.content ?: "false")
+        assertEquals("hello", fake.own.resolve(deleted["backup"]!!.jsonPrimitive.content).readText())
+        assertEquals(HttpStatusCode.BadRequest, operations(writer).status)
+        assertEquals(HttpStatusCode.BadRequest, operations(writer, """{"op":"move","path":"a"}""").status)
+    }
+
+    @Test
+    fun `operations keep the rules of writes for programs, console files, hidden paths, and logs`() = test { fake ->
+        fake.root.resolve("plugins").createDirectories().resolve("Old.jar").writeText("x")
+        fake.root.resolve("notes.txt").writeText("echo")
+        fake.root.resolve("permissions.yml").writeText("{}")
+        fake.root.resolve("plugins/Private").createDirectories().resolve("config.yml").writeText("a: 1")
+        fake.root.resolve("logs").createDirectories().resolve("latest.log").writeText("line")
+        for (operation in listOf(
+            """{"op":"delete","path":"plugins/Old.jar"}""",
+            """{"op":"move","path":"notes.txt","to":"run.sh"}""",
+            """{"op":"delete","path":"permissions.yml"}""",
+        )) {
+            val refused = operations(writer, operation)
+            assertEquals(HttpStatusCode.Forbidden, refused.status, operation)
+            assertEquals("missing_scope", code(refused.bodyAsText()), operation)
+        }
+        assertEquals("file_denied", code(operations(writer, """{"op":"delete","path":"plugins/Private/config.yml"}""").bodyAsText()))
+        assertEquals("file_denied", code(operations(writer, """{"op":"copy","path":"notes.txt","to":"plugins/Private/notes.txt"}""").bodyAsText()))
+        assertEquals("file_denied", code(operations(writer, """{"op":"delete","path":"logs/latest.log"}""").bodyAsText()))
+        // Copying a log needs logs:read, which the writer lacks and the owner has.
+        assertEquals("missing_scope", code(operations(writer, """{"op":"copy","path":"logs/latest.log","to":"latest.log"}""").bodyAsText()))
+        assertEquals(HttpStatusCode.OK, operations(owner, """{"op":"copy","path":"logs/latest.log","to":"latest.log"}""").status)
+        assertEquals(HttpStatusCode.OK, operations(owner, """{"op":"delete","path":"plugins/Old.jar"}""", """{"op":"move","path":"notes.txt","to":"run.sh"}""").status)
+        assertFalse(Files.exists(fake.root.resolve("plugins/Old.jar")))
+        assertTrue(Files.exists(fake.root.resolve("run.sh")))
+    }
+
+    @Test
+    fun `a write makes the folders on the way with createFolders`() = test { fake ->
+        val missing = send(writer, "PUT", "write", """{"path":"plugins/New/sub/config.yml","content":"a: 1\n"}""")
+        assertEquals(HttpStatusCode.BadRequest, missing.status)
+        assertEquals("folder_not_found", code(missing.bodyAsText()))
+        val dry = send(writer, "PUT", "write", """{"path":"plugins/New/sub/config.yml","content":"a: 1\n","createFolders":true,"dryRun":true}""")
+        assertEquals(HttpStatusCode.OK, dry.status)
+        assertFalse(Files.exists(fake.root.resolve("plugins/New")))
+        assertEquals(HttpStatusCode.OK, send(writer, "PUT", "write", """{"path":"plugins/New/sub/config.yml","content":"a: 1\n","createFolders":true}""").status)
+        assertEquals("a: 1\n", fake.root.resolve("plugins/New/sub/config.yml").readText())
+        assertEquals("file_denied", code(send(writer, "PUT", "write", """{"path":"plugins/Private/x/y.yml","content":"a: 1","createFolders":true}""").bodyAsText()))
+    }
 }

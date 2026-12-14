@@ -1815,6 +1815,96 @@
                 }
             }
         },
+        "/files/operations": {
+            "post": {
+                "operationId": "postFilesOperations",
+                "summary": "Move, rename, copy, or delete files and folders, and make folders",
+                "description": "Runs `operations`, 1 to 50, in order: `move` (a rename is a move within the same folder), `copy`, `delete`, and `mkdir`. `to` is the new path itself, not a folder to put it in, and its folder must exist: make it with a `mkdir` first, which makes every folder on the way. A file at `to` stays unless `overwrite`, and a folder there always does (409 file_exists). The first failure stops the rest: the answer lists what `ran`, what `failed` with its error, and what didn't run (`notRun`). When the first one fails, nothing changed, and the call answers with its error. `delete` takes a folder only with `recursive: true`. Before a file is deleted or replaced, its text, up to limits.maxBackupBytes, goes to WorldAPI's backups; folders, binaries, and larger files go for good, and the answer says so with `permanent`. A `copy` takes a folder with everything inside, up to limits.maxCopyBytes (400 too_large before anything is copied), makes it beside `to`, and puts it in place at once. Links aren't copied. Never deleted, moved, or replaced while the server runs (409 in_use, with the reason): the server folder, a loaded world and the folders holding one, a world's session.lock, and plugins/, mods/, config/, and libraries/ as a whole. Both paths must be writable, and so must every file inside a folder: a folder holding anything WorldAPI doesn't share can't go as a whole. A copy's source only needs to be readable: logs/ with logs:read. ops.json, whitelist.json, and banned-*.json stay where they are: the server keeps them in memory, so change them with /files/write. Needs files:write; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib), moved, copied, deleted, or made by a rename, need host:execute too, and ops.json and permissions.yml server:console. Each operation answers with `apply` when a rule knows its files, and leaves its own line in the audit log.\n\nPermission: `files:write`.",
+                "tags": [
+                    "Files"
+                ],
+                "x-scope": "files:write",
+                "security": [
+                    {
+                        "bearer": [
+                            "files:write"
+                        ]
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/FileOperations"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FileOperationsDone"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unknown token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The token lacks the permission",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit hit; see Retry-After",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The server thread didn't answer in time",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/files/read": {
             "get": {
                 "operationId": "getFilesRead",
@@ -2207,7 +2297,7 @@
             "put": {
                 "operationId": "putFilesWrite",
                 "summary": "Create a file or replace it whole",
-                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) need host:execute too. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile. The answer shows the change as a unified diff (`diff`, cut at 8 KiB). With `dryRun: true` WorldAPI checks everything a write checks, the permissions, expectedSha256, and the edits, and answers with the diff and the sha256 the file would have, but writes nothing, keeps no backup, and leaves no audit entry. Before writing, WorldAPI parses the result by its extension: yml and yaml, json and mcmeta, conf and hocon, toml, and the \\u escapes of .properties. A result that doesn't parse answers 400 invalid_syntax with `error.syntax`: the line, the column, the parser's message, and the lines around it, numbered; nothing is written. `force: true` writes it anyway and says so in `warnings`. A file broken before the change takes changes that don't fix it, with a warning, so it can be fixed step by step.\n\nPermission: `files:write`.",
+                "description": "A new file's folder must exist, or send `createFolders: true` to make the folders on the way. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) need host:execute too. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile. The answer shows the change as a unified diff (`diff`, cut at 8 KiB). With `dryRun: true` WorldAPI checks everything a write checks, the permissions, expectedSha256, and the edits, and answers with the diff and the sha256 the file would have, but writes nothing, keeps no backup, and leaves no audit entry. Before writing, WorldAPI parses the result by its extension: yml and yaml, json and mcmeta, conf and hocon, toml, and the \\u escapes of .properties. A result that doesn't parse answers 400 invalid_syntax with `error.syntax`: the line, the column, the parser's message, and the lines around it, numbered; nothing is written. `force: true` writes it anyway and says so in `warnings`. A file broken before the change takes changes that don't fix it, with a warning, so it can be fixed step by step.\n\nPermission: `files:write`.",
                 "tags": [
                     "Files"
                 ],
@@ -16745,6 +16835,195 @@
                 ],
                 "additionalProperties": false
             },
+            "FileOperation": {
+                "type": "object",
+                "properties": {
+                    "op": {
+                        "type": "string",
+                        "enum": [
+                            "move",
+                            "copy",
+                            "delete",
+                            "mkdir"
+                        ]
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "overwrite": {
+                        "type": "boolean"
+                    },
+                    "recursive": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "op",
+                    "path"
+                ],
+                "additionalProperties": false
+            },
+            "FileOperationDone": {
+                "type": "object",
+                "properties": {
+                    "op": {
+                        "type": "string",
+                        "enum": [
+                            "move",
+                            "copy",
+                            "delete",
+                            "mkdir"
+                        ]
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "files": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "folders": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "bytes": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "created": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ]
+                    },
+                    "backup": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "permanent": {
+                        "type": "boolean"
+                    },
+                    "apply": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ApplyChange"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "note": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "op",
+                    "path",
+                    "files",
+                    "folders",
+                    "bytes",
+                    "note"
+                ],
+                "additionalProperties": false
+            },
+            "FileOperationFailed": {
+                "type": "object",
+                "properties": {
+                    "op": {
+                        "type": "string",
+                        "enum": [
+                            "move",
+                            "copy",
+                            "delete",
+                            "mkdir"
+                        ]
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "status": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "error": {
+                        "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                },
+                "required": [
+                    "op",
+                    "path",
+                    "status",
+                    "error"
+                ],
+                "additionalProperties": false
+            },
+            "FileOperations": {
+                "type": "object",
+                "properties": {
+                    "operations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FileOperation"
+                        }
+                    }
+                },
+                "required": [
+                    "operations"
+                ],
+                "additionalProperties": false
+            },
+            "FileOperationsDone": {
+                "type": "object",
+                "properties": {
+                    "ran": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FileOperationDone"
+                        }
+                    },
+                    "failed": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/FileOperationFailed"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "notRun": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FileOperation"
+                        }
+                    }
+                },
+                "required": [
+                    "ran"
+                ],
+                "additionalProperties": false
+            },
             "FileSearch": {
                 "type": "object",
                 "properties": {
@@ -16833,6 +17112,9 @@
                         "type": "boolean"
                     },
                     "force": {
+                        "type": "boolean"
+                    },
+                    "createFolders": {
                         "type": "boolean"
                     }
                 },

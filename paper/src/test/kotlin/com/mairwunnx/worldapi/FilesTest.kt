@@ -6,8 +6,7 @@ import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
 import com.mairwunnx.worldapi.routes.numbered
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
+import io.ktor.http.HttpStatusCode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.GZIPOutputStream
@@ -22,6 +21,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 
 class FilesTest {
     private val root: Path = Files.createTempDirectory("server")
@@ -481,5 +482,156 @@ class FilesTest {
         root.resolve("real").createDirectories().resolve("a.txt").writeText("hit")
         Files.createSymbolicLink(root.resolve("loop"), root)
         assertEquals(listOf("real/a.txt"), files.search(root, null, Regex("hit"), 0, 100, false, roomy).found.map { it.path })
+    }
+
+    // ---- Moving, copying, deleting, and making folders ----
+
+    private val worlds get() = listOf(root.resolve("world"))
+    private val keepAll = { }
+
+    private fun inUse(block: () -> Unit) = assertFailsWith<ApiException> { block() }.let { it.status.value to it.code }
+
+    @Test
+    fun `mkdir makes the folders on the way and stops at a file`() {
+        val done = files.mkdir(root.resolve("a/b/c"))
+        assertTrue(Files.isDirectory(root.resolve("a/b/c")))
+        assertEquals(3, done.folders)
+        assertFalse(files.mkdir(root.resolve("a/b")).created)
+        root.resolve("file.txt").writeText("x")
+        assertEquals(409 to "file_exists", inUse { files.mkdir(root.resolve("file.txt/inside")) })
+        assertEquals(403, status { files.mkdir(root.resolve("logs/new")) })
+        assertFalse(Files.exists(root.resolve("logs")))
+    }
+
+    @Test
+    fun `a deleted text file goes to the backups, a folder needs recursive and goes for good`() {
+        root.resolve("plugins/Foo").createDirectories().resolve("config.yml").writeText("a: 1\n")
+        val file = files.delete(root.resolve("plugins/Foo/config.yml"), false, worlds, 10, 1024, keepAll)
+        assertFalse(file.permanent)
+        assertEquals("a: 1\n", own.resolve(file.backup!!).readText())
+        assertFalse(Files.exists(root.resolve("plugins/Foo/config.yml")))
+
+        root.resolve("plugins/Foo/data").createDirectories().resolve("x.txt").writeText("x")
+        assertEquals(400 to "folder_not_empty", inUse { files.delete(root.resolve("plugins/Foo"), false, worlds, 10, 1024, keepAll) })
+        val folder = files.delete(root.resolve("plugins/Foo"), true, worlds, 10, 1024, keepAll)
+        assertTrue(folder.permanent)
+        assertEquals(1 to 2, folder.files to folder.folders)
+        assertFalse(Files.exists(root.resolve("plugins/Foo")))
+
+        Files.write(root.resolve("level.bin"), byteArrayOf(1, 0, 2))
+        assertTrue(files.delete(root.resolve("level.bin"), false, worlds, 10, 1024, keepAll).permanent)
+        root.resolve("big.txt").writeText("x".repeat(2048))
+        val big = files.delete(root.resolve("big.txt"), false, worlds, 10, 1024, keepAll)
+        assertTrue(big.permanent)
+        assertNull(big.backup)
+    }
+
+    @Test
+    fun `the server folder, loaded worlds, their lock, and whole plugin folders are in use`() {
+        root.resolve("world/region").createDirectories()
+        root.resolve("world/session.lock").writeText("")
+        root.resolve("saves/world2").createDirectories()
+        for (name in listOf("plugins", "mods", "config", "libraries")) root.resolve(name).createDirectories()
+        val nested = listOf(root.resolve("saves/world2"))
+        assertEquals(409 to "in_use", inUse { files.delete(root, true, worlds, 10, 1024, keepAll) })
+        assertEquals(409 to "in_use", inUse { files.delete(root.resolve("world"), true, worlds, 10, 1024, keepAll) })
+        assertEquals(409 to "in_use", inUse { files.delete(root.resolve("saves"), true, nested, 10, 1024, keepAll) })
+        assertEquals(409 to "in_use", inUse { files.delete(root.resolve("world/session.lock"), false, worlds, 10, 1024, keepAll) })
+        assertEquals(409 to "in_use", inUse { files.move(root.resolve("world"), root.resolve("world-old"), false, worlds, 10, 1024, keepAll) })
+        for (name in listOf("plugins", "mods", "config", "libraries", "PLUGINS")) {
+            assertEquals(409 to "in_use", inUse { files.delete(root.resolve(name), true, worlds, 10, 1024, keepAll) }, name)
+        }
+        root.resolve("lock.txt").writeText("x")
+        assertEquals(409 to "in_use", inUse { files.move(root.resolve("lock.txt"), root.resolve("world/session.lock"), true, worlds, 10, 1024, keepAll) })
+        assertTrue(Files.exists(root.resolve("world/session.lock")))
+        // What a world holds can go: a region file, a data pack.
+        root.resolve("world/region/r.0.0.mca").writeText("x")
+        files.delete(root.resolve("world/region/r.0.0.mca"), false, worlds, 10, 1024, keepAll)
+        // A world the server hasn't loaded can go too.
+        assertTrue(files.delete(root.resolve("saves"), true, worlds, 10, 1024, keepAll).permanent)
+    }
+
+    @Test
+    fun `a move renames files and folders, never into itself or over what's there unless asked`() {
+        root.resolve("plugins/Foo").createDirectories().resolve("config.yml").writeText("old: 1\n")
+        files.move(root.resolve("plugins/Foo/config.yml"), root.resolve("plugins/Foo/config.yml.bak"), false, worlds, 10, 1024, keepAll)
+        assertEquals("old: 1\n", root.resolve("plugins/Foo/config.yml.bak").readText())
+        val folder = files.move(root.resolve("plugins/Foo"), root.resolve("plugins/Bar"), false, worlds, 10, 1024, keepAll)
+        assertEquals(1 to 1, folder.files to folder.folders)
+        assertTrue(Files.exists(root.resolve("plugins/Bar/config.yml.bak")))
+        assertEquals(400 to "invalid_path", inUse { files.move(root.resolve("plugins/Bar"), root.resolve("plugins/Bar/inner"), false, worlds, 10, 1024, keepAll) })
+
+        root.resolve("a.txt").writeText("a")
+        root.resolve("b.txt").writeText("b")
+        assertEquals(409 to "file_exists", inUse { files.move(root.resolve("a.txt"), root.resolve("b.txt"), false, worlds, 10, 1024, keepAll) })
+        val replaced = files.move(root.resolve("a.txt"), root.resolve("b.txt"), true, worlds, 10, 1024, keepAll)
+        assertEquals("a", root.resolve("b.txt").readText())
+        assertNotNull(replaced.backup)
+        assertEquals(409 to "file_exists", inUse { files.move(root.resolve("b.txt"), root.resolve("plugins/Bar"), true, worlds, 10, 1024, keepAll) })
+        assertEquals(404 to "folder_not_found", inUse { files.move(root.resolve("b.txt"), root.resolve("nowhere/b.txt"), false, worlds, 10, 1024, keepAll) })
+
+        // Only the letter case changes, also on a disk that ignores it.
+        files.move(root.resolve("b.txt"), root.resolve("B.txt"), false, worlds, 10, 1024, keepAll)
+        assertEquals(listOf("B.txt"), Files.list(root).use { s -> s.toList() }.map { it.fileName.toString() }.filter { it.endsWith(".txt") })
+    }
+
+    @Test
+    fun `a copy takes a folder whole, within the limit, without links`() {
+        root.resolve("world/datapacks/pack/data").createDirectories().resolve("a.json").writeText("{}")
+        root.resolve("world/datapacks/pack/pack.mcmeta").writeText("{}")
+        val done = files.copy(root.resolve("world/datapacks/pack"), root.resolve("world/datapacks/pack2"), false, worlds, 10, 1024, 1 shl 20, keepAll)
+        assertEquals(2 to 2, done.files to done.folders)
+        assertEquals("{}", root.resolve("world/datapacks/pack2/data/a.json").readText())
+        assertTrue(Files.exists(root.resolve("world/datapacks/pack/pack.mcmeta")))
+
+        assertEquals(400 to "too_large", inUse { files.copy(root.resolve("world/datapacks/pack"), root.resolve("pack3"), false, worlds, 10, 1024, 3, keepAll) })
+        assertFalse(Files.exists(root.resolve("pack3")))
+        assertEquals(409 to "file_exists", inUse { files.copy(root.resolve("world/datapacks/pack"), root.resolve("world/datapacks/pack2"), true, worlds, 10, 1024, 1 shl 20, keepAll) })
+        assertEquals(400 to "invalid_path", inUse { files.copy(root.resolve("world/datapacks"), root.resolve("world/datapacks/inner"), false, worlds, 10, 1024, 1 shl 20, keepAll) })
+
+        Files.createSymbolicLink(root.resolve("world/datapacks/pack/link.json"), root.resolve("world/datapacks/pack/pack.mcmeta"))
+        assertEquals(400 to "link_not_copied", inUse { files.copy(root.resolve("world/datapacks/pack"), root.resolve("pack4"), false, worlds, 10, 1024, 1 shl 20, keepAll) })
+        assertFalse(Files.exists(root.resolve("pack4")))
+        assertTrue(Files.list(root.resolve("world/datapacks")).use { s -> s.toList() }.none { it.fileName.toString().endsWith(".tmp") })
+    }
+
+    @Test
+    fun `a folder holding anything closed or a program needs more than a plain write`() {
+        val hiding = ServerFiles(root, own, own.resolve("backups")) { listOf("*.secret") }
+        root.resolve("plugins/Foo").createDirectories().resolve("key.secret").writeText("x")
+        root.resolve("plugins/Foo/config.yml").writeText("a: 1")
+        assertEquals(403 to "file_denied", inUse { hiding.delete(root.resolve("plugins/Foo"), true, worlds, 10, 1024, keepAll) })
+        assertEquals(403 to "file_denied", inUse { hiding.copy(root.resolve("plugins/Foo"), root.resolve("Foo"), false, worlds, 10, 1024, 1 shl 20, keepAll) })
+        assertEquals(403 to "file_denied", inUse { hiding.move(root.resolve("plugins/Foo"), root.resolve("Foo"), false, worlds, 10, 1024, keepAll) })
+        assertTrue(Files.exists(root.resolve("plugins/Foo/key.secret")))
+
+        root.resolve("plugins/Bar").createDirectories().resolve("lib.jar").writeText("x")
+        var asked = 0
+        val count = { asked++; Unit }
+        files.copy(root.resolve("plugins/Bar"), root.resolve("plugins/Baz"), false, worlds, 10, 1024, 1 shl 20, count)
+        root.resolve("notes.txt").writeText("echo")
+        files.move(root.resolve("notes.txt"), root.resolve("run.sh"), false, worlds, 10, 1024, count)
+        files.delete(root.resolve("plugins/Baz"), true, worlds, 10, 1024, count)
+        assertEquals(3, asked)
+        // The program check comes before anything changes.
+        val refuse = { throw ApiException(HttpStatusCode.Forbidden, "missing_scope", "host:execute") }
+        assertEquals(403 to "missing_scope", inUse { files.delete(root.resolve("plugins/Bar"), true, worlds, 10, 1024, refuse) })
+        assertTrue(Files.exists(root.resolve("plugins/Bar/lib.jar")))
+
+        root.resolve("logs").createDirectories().resolve("latest.log").writeText("x")
+        assertEquals(403, status { files.delete(root.resolve("logs/latest.log"), false, worlds, 10, 1024, keepAll) })
+        assertEquals(403, status { files.move(root.resolve("logs/latest.log"), root.resolve("latest.log"), false, worlds, 10, 1024, keepAll) })
+        files.copy(root.resolve("logs/latest.log"), root.resolve("latest.log"), false, worlds, 10, 1024, 1 shl 20, keepAll)
+        root.resolve("whitelist.json").writeText("[]")
+        assertEquals(403, status { files.delete(root.resolve("whitelist.json"), false, worlds, 10, 1024, keepAll, setOf("whitelist.json")) })
+        assertEquals(403, status { files.move(root.resolve("latest.log"), root.resolve("whitelist.json"), true, worlds, 10, 1024, keepAll, setOf("whitelist.json")) })
+    }
+
+    @Test
+    fun `a write makes the folders on the way only when asked`() {
+        assertEquals(400, status { files.write(root.resolve("plugins/New/sub/config.yml"), "a: 1", null, 10) })
+        files.write(root.resolve("plugins/New/sub/config.yml"), "a: 1", null, 10, createFolders = true)
+        assertEquals("a: 1", root.resolve("plugins/New/sub/config.yml").readText())
+        assertEquals(403, status { files.check(root.resolve("logs/x/y.txt"), null, createFolders = true) })
     }
 }

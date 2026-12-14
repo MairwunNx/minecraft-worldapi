@@ -211,6 +211,10 @@ limits:
   searchFiles: 20000
   searchBytes: 268435456
   searchFileBytes: 8388608
+  # POST /files/operations keeps a text file up to maxBackupBytes (8 MiB) in the backups before it deletes
+  # or replaces it, and copies up to maxCopyBytes (1 GiB) at once.
+  maxBackupBytes: 8388608
+  maxCopyBytes: 1073741824
 
 files:
   # /files and the admin panel's Files page reach every file in the server folder but

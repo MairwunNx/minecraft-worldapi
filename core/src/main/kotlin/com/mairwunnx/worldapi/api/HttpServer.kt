@@ -282,10 +282,13 @@ class HttpServer<A : WorldApi>(
     }
 
     private fun audit(call: ApiCall<A>, status: HttpStatusCode) {
-        val target = call.auditTarget ?: call.call.request.path().removePrefix(base)
         val method = call.endpoint.method.value
-        logger.info("audit: ${call.principal.name} $method ${call.endpoint.path} target=$target -> ${status.value}")
-        api.history.audit(AuditEntry(call.principal.name, method, call.call.request.path(), target, status.value, call.auditDetail))
+        val lines = call.audits.ifEmpty { listOf(ApiCall.Audit(call.auditTarget ?: call.call.request.path().removePrefix(base), call.auditDetail)) }
+        for (line in lines) {
+            val code = line.status ?: status.value
+            logger.info("audit: ${call.principal.name} $method ${call.endpoint.path} target=${line.target} -> $code")
+            api.history.audit(AuditEntry(call.principal.name, method, call.call.request.path(), line.target, code, line.detail))
+        }
     }
 
     companion object {

@@ -84,6 +84,8 @@ class PaperApi(
         return com.mairwunnx.worldapi.files.Apply.paper(relative, found.first, found.second, found.third)
     }
 
+    override suspend fun worldFolders() = main.call { server.worlds.map { it.worldFolder.toPath().toAbsolutePath().normalize() } }
+
     override val yaml = com.mairwunnx.worldapi.files.BukkitYaml
 
     override suspend fun configFolders() = main.call { server.pluginManager.plugins.associate { it.name to listOf(it.dataFolder.toPath()) } }

@@ -307,6 +307,10 @@ data class Limits(
     val searchBytes: Long = 268_435_456,
     /** A larger file doesn't read in a search with grep; /files/read still reads it. */
     val searchFileBytes: Long = 8_388_608,
+    /** A text file up to this size goes to the backups before POST /files/operations deletes or replaces it; a larger one goes for good. */
+    val maxBackupBytes: Long = 8_388_608,
+    /** Bytes one copy in POST /files/operations may take, a folder with everything inside counted whole. */
+    val maxCopyBytes: Long = 1_073_741_824,
 )
 
 /** `/files` and the panel's file pages. */

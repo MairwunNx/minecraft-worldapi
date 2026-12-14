@@ -17,6 +17,11 @@ import com.mairwunnx.worldapi.stats.ModStatistics
 import com.mairwunnx.worldapi.stats.Tamed
 import com.mairwunnx.worldapi.store.History
 import com.mairwunnx.worldapi.tokens.TokenStore
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.io.path.name
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,11 +31,8 @@ import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.server.MinecraftServer
 import net.minecraft.world.level.Level
-import java.nio.file.Files
-import java.nio.file.Path
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.io.path.name
+import net.minecraft.world.level.dimension.DimensionType
+import net.minecraft.world.level.storage.LevelResource
 
 /**
  * [WorldApi] on Fabric and NeoForge: the shared services plus the game's server, for a dedicated server or the one
@@ -120,6 +122,11 @@ class ModApi(
     }
 
     private fun real(path: Path): Path = runCatching { path.toRealPath() }.getOrDefault(path.toAbsolutePath().normalize())
+
+    override suspend fun worldFolders() = main.call {
+        val save = server.getWorldPath(LevelResource.ROOT)
+        (listOf(save) + server.allLevels.map { DimensionType.getStorageFolder(it.dimension(), save) }).map { it.toAbsolutePath().normalize() }.distinct()
+    }
 
     override val yaml = LineYaml
 

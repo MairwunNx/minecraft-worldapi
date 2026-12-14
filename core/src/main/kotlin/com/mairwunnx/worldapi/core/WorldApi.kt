@@ -11,6 +11,7 @@ import com.mairwunnx.worldapi.events.Vanished
 import com.mairwunnx.worldapi.extensions.Extensions
 import com.mairwunnx.worldapi.files.ConfigValues
 import com.mairwunnx.worldapi.files.ServerFiles
+import com.mairwunnx.worldapi.model.ApplyChange
 import com.mairwunnx.worldapi.model.LogLine
 import com.mairwunnx.worldapi.script.Scripts
 import com.mairwunnx.worldapi.stats.Experience
@@ -18,9 +19,10 @@ import com.mairwunnx.worldapi.stats.StatsSource
 import com.mairwunnx.worldapi.stats.Tamed
 import com.mairwunnx.worldapi.store.History
 import com.mairwunnx.worldapi.tokens.TokenStore
-import kotlinx.serialization.json.JsonObject
+import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The services every handler and listener shares, on any platform; each platform's subclass adds its game. The config
@@ -83,8 +85,11 @@ abstract class WorldApi(
      * How a write to [file] ([relative] to the server folder) takes effect, or null when no rule knows the file.
      * Every platform starts from [com.mairwunnx.worldapi.files.Apply.shared] and adds its own rules.
      */
-    open suspend fun applyFor(file: java.nio.file.Path, relative: String): com.mairwunnx.worldapi.model.ApplyChange? =
+    open suspend fun applyFor(file: Path, relative: String): ApplyChange? =
         com.mairwunnx.worldapi.files.Apply.shared(relative, files.root, listFiles)
+
+    /** The folders of the worlds the server has loaded, which /files never deletes or moves. */
+    abstract suspend fun worldFolders(): List<Path>
 
     /** Lists the server keeps in memory and saves over any edit, so writes go through it ([applyList]). */
     open val listFiles: Set<String> = setOf("ops.json", "whitelist.json", "banned-players.json", "banned-ips.json")
@@ -93,7 +98,7 @@ abstract class WorldApi(
     abstract val yaml: ConfigValues.Yaml
 
     /** Where each plugin's or mod's configs live, by its name: folders to look through, or single files. */
-    abstract suspend fun configFolders(): Map<String, List<java.nio.file.Path>>
+    abstract suspend fun configFolders(): Map<String, List<Path>>
 
     /** Applies [text] as the new content of one of [listFiles] through the server; answers what changed, for the audit log. */
     abstract suspend fun applyList(file: String, text: String): String

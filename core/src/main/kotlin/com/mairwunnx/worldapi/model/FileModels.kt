@@ -1,5 +1,7 @@
 package com.mairwunnx.worldapi.model
 
+import com.mairwunnx.worldapi.api.ErrorDetail
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
@@ -122,6 +124,8 @@ data class FileWrite(
     val dryRun: Boolean = false,
     /** Write even when the result doesn't parse as its format (a template, a draft); the answer then carries warnings. */
     val force: Boolean = false,
+    /** Make the folders on the way to a new file instead of answering folder_not_found. */
+    val createFolders: Boolean = false,
 )
 
 @Serializable
@@ -189,6 +193,73 @@ data class FileWritten(
     val warnings: List<String> = emptyList(),
 )
 
+@Serializable
+data class FileOperations(
+    /** Run in order, 1 to 50; the first that fails stops the rest. */
+    val operations: List<FileOperation>,
+)
+
+@Serializable
+data class FileOperation(
+    val op: FileOp,
+    /** The file or folder, relative to the server folder. */
+    val path: String,
+    /** For move and copy: the new path itself, not a folder to put it in. A rename is a move within the same folder. */
+    val to: String? = null,
+    /** For move and copy: replace a file already at `to`; a folder there is never replaced. */
+    val overwrite: Boolean = false,
+    /** For delete: required to delete a folder with everything inside. */
+    val recursive: Boolean = false,
+)
+
+@Serializable
+enum class FileOp {
+    @SerialName("move") MOVE,
+    @SerialName("copy") COPY,
+    @SerialName("delete") DELETE,
+    @SerialName("mkdir") MKDIR,
+}
+
+@Serializable
+data class FileOperationsDone(
+    /** What ran, in order. */
+    val ran: List<FileOperationDone>,
+    /** The operation that failed, with its error; absent when every one ran. */
+    val failed: FileOperationFailed? = null,
+    /** What didn't run because one before it failed. */
+    val notRun: List<FileOperation> = emptyList(),
+)
+
+@Serializable
+data class FileOperationDone(
+    val op: FileOp,
+    val path: String,
+    val to: String? = null,
+    /** Files and folders it moved, copied, deleted, or made, the top one included, and the files' bytes. */
+    val files: Int,
+    val folders: Int,
+    val bytes: Long,
+    /** For mkdir: false when the folder was there already. */
+    val created: Boolean? = null,
+    /** Under WorldAPI's backups folder: the text of the deleted file, or of the file a move or a copy replaced. */
+    val backup: String? = null,
+    /** Something went for good with no backup: a folder, a binary file, or a file over limits.maxBackupBytes. */
+    val permanent: Boolean = false,
+    /** What the change needs to take effect, when a rule knows the files: a plugin's or a mod's, a data pack. */
+    val apply: ApplyChange? = null,
+    val note: String,
+)
+
+@Serializable
+data class FileOperationFailed(
+    val op: FileOp,
+    val path: String,
+    val to: String? = null,
+    /** The HTTP status the operation alone would have answered. */
+    val status: Int,
+    val error: ErrorDetail,
+)
+
 /** How a written file takes effect. WorldAPI runs nothing itself: the agent or the person decides. */
 @Serializable
 data class ApplyChange(
@@ -202,9 +273,9 @@ data class ApplyChange(
 
 @Serializable
 enum class ApplyHow {
-    @kotlinx.serialization.SerialName("none") NONE,
-    @kotlinx.serialization.SerialName("command") COMMAND,
-    @kotlinx.serialization.SerialName("restart") RESTART,
+    @SerialName("none") NONE,
+    @SerialName("command") COMMAND,
+    @SerialName("restart") RESTART,
 }
 
 @Serializable
