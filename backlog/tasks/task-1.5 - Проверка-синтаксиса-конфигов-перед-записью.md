@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T16:41:34Z'
-updated_date: '2026-12-14T17:46:21Z'
+updated_date: '2026-12-14T17:47:26Z'
 labels:
   - files
 milestone: m-0
@@ -57,6 +57,8 @@ YAML проверяется snakeyaml-engine-kmp напрямую (implementatio
 Ответ: ErrorDetail.syntax {format, line, column?, message, context}; FileWritten.checkedAs и warnings; force в write, edit, set. Списки (ops.json и т. п.) проверяются до применения. Загрузка текста (TASK-1.10) должна вызвать тот же checkSyntax.
 Ложные срабатывания: прогон по 2479 конфигам из jar'ов плагинов и модов в кэшах смоуков и папке NeoForge-сервера. Сработали только реальные ошибки (в старых Allay-jar'ах lang mcbuddy 2.4.0 ключ server повторён) и диалект Plan (config.yml и locale с неэкранированными % и \§) — правки Plan проходят с предупреждением «already invalid», новый такой файл требует force.
 Проверено: SyntaxTest (10 тестов), FileRoutesTest, WORLDAPI_UPDATE_OPENAPI=1 ./gradlew test, ./gradlew build с игровыми тестами, смоуки Paper, Fabric, NeoForge; curl на локальном Paper 26.3: таб в bukkit.yml, dryRun, \u в server.properties, запятая в ops.json, TOML, HOCON — 400 и файлы не тронуты; правка Plan config.yml проходит с предупреждением; force и пошаговая починка; отказы в аудите. minecraft-mcp: generate и tsc проходят, сгенерированное не коммитилось.
+
+Решение владельца 2026-12-14: повтор ключа в YAML остаётся ошибкой invalid_syntax, а не предупреждением.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
