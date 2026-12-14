@@ -634,4 +634,19 @@ class FilesTest {
         assertEquals("a: 1", root.resolve("plugins/New/sub/config.yml").readText())
         assertEquals(403, status { files.check(root.resolve("logs/x/y.txt"), null, createFolders = true) })
     }
+
+    @Test
+    fun `a download counts files and bytes before it sends, and links out stay out`() {
+        for (name in listOf("a.txt", "b.txt", "c.txt")) root.resolve("pack/$name").also { it.parent.createDirectories() }.writeText("12345")
+        val outside = Files.createTempDirectory("outside").resolve("secret.txt").apply { writeText("secret") }
+        Files.createSymbolicLink(root.resolve("pack/link.txt"), outside)
+        val pack = files.pack(listOf(root.resolve("pack")), null, 1_000)
+        assertEquals(listOf("pack", "pack/a.txt", "pack/b.txt", "pack/c.txt"), pack.entries.map { it.name })
+        assertEquals(15, pack.bytes)
+        val many = assertFailsWith<ApiException> { files.pack(listOf(root.resolve("pack")), null, 1_000, maxFiles = 2) }
+        assertEquals(HttpStatusCode.PayloadTooLarge, many.status)
+        assertContains(many.message, "more than 2 files")
+        assertEquals(413, status { files.pack(listOf(root.resolve("pack")), Glob("*.txt"), 14) })
+        assertEquals(listOf("pack/b.txt"), files.pack(listOf(root.resolve("pack"), root.resolve("pack/b.txt")), Glob("b.*"), 100).entries.map { it.name })
+    }
 }

@@ -1,8 +1,10 @@
 package com.mairwunnx.worldapi.api
 
 import com.mairwunnx.worldapi.core.WorldApi
+import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import java.io.OutputStream
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
@@ -29,6 +31,8 @@ class Endpoint<in A : WorldApi>(
     val orScopes: List<Scope> = emptyList(),
     /** A permission the full answer needs on top, such as players:private for coordinates and items; without it parts are hidden or refused. */
     val also: Scope? = null,
+    /** The content types of an answer that isn't JSON: the handler returns a [Download]. */
+    val produces: List<String> = emptyList(),
 ) {
     val writes get() = method != HttpMethod.Get
     val pathParams: List<String> = Regex("\\{(\\w+)(\\.\\.\\.)?}").findAll(path).map { it.groupValues[1] }.toList()
@@ -45,10 +49,12 @@ class QueryParam(
     val description: String,
     val required: Boolean = false,
     val values: List<String>? = null,
+    /** The parameter may come more than once, as `?path=a&path=b`; the handler reads it with [ApiCall.queries]. */
+    val repeated: Boolean = false,
 )
 
-fun string(name: String, description: String, required: Boolean = false, values: List<String>? = null) =
-    QueryParam(name, ParamType.STRING, description, required, values)
+fun string(name: String, description: String, required: Boolean = false, values: List<String>? = null, repeated: Boolean = false) =
+    QueryParam(name, ParamType.STRING, description, required, values, repeated)
 
 fun integer(name: String, description: String, required: Boolean = false) = QueryParam(name, ParamType.INTEGER, description, required)
 fun number(name: String, description: String, required: Boolean = false) = QueryParam(name, ParamType.NUMBER, description, required)
@@ -58,6 +64,20 @@ fun boolean(name: String, description: String) = QueryParam(name, ParamType.BOOL
 val pageParams = listOf(
     integer("limit", "How many items to return; the server caps it. 0 returns only `total` where a list has one"),
     string("cursor", "The `nextCursor` from the previous page"),
+)
+
+/**
+ * An answer that isn't JSON: a file, or an archive written as it goes. The handler checks everything before it returns one,
+ * since once bytes flow an error can't change the status. [write] runs on an IO thread and may block.
+ */
+class Download(
+    val contentType: ContentType,
+    /** The name the client saves it under, sent in `Content-Disposition`. */
+    val fileName: String,
+    /** `Content-Length`, when known before the first byte. */
+    val length: Long?,
+    val headers: Map<String, String> = emptyMap(),
+    val write: (OutputStream) -> Unit,
 )
 
 /** A request without a body. An empty body or `{}` both decode to it. */
@@ -72,11 +92,18 @@ class EndpointGroup<A : WorldApi>(val tag: String, val read: Scope) {
     internal fun add(
         method: HttpMethod, path: String, summary: String, description: String?, scope: Scope,
         query: List<QueryParam>, body: KSerializer<*>?, response: KSerializer<*>?, status: HttpStatusCode,
-        orScopes: List<Scope> = emptyList(), also: Scope? = null,
+        orScopes: List<Scope> = emptyList(), also: Scope? = null, produces: List<String> = emptyList(),
         handler: suspend ApiCall<A>.(Any?) -> Any?,
     ) {
-        endpoints += Endpoint(method, path, tag, summary, description, scope, query, body, response, status, handler, orScopes, also)
+        endpoints += Endpoint(method, path, tag, summary, description, scope, query, body, response, status, handler, orScopes, also, produces)
     }
+
+    /** A GET that answers with a file or a stream of [produces] content types rather than JSON. */
+    fun download(
+        path: String, summary: String, description: String? = null, scope: Scope = read,
+        query: List<QueryParam> = emptyList(), orScopes: List<Scope> = emptyList(), produces: List<String>,
+        handler: suspend ApiCall<A>.() -> Download,
+    ) = add(HttpMethod.Get, path, summary, description, scope, query, null, null, HttpStatusCode.OK, orScopes, null, produces) { handler() }
 
     inline fun <reified R> get(
         path: String, summary: String, description: String? = null, scope: Scope = read,

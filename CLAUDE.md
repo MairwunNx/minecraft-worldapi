@@ -26,7 +26,7 @@ A world route keeps one declaration per platform: `routes/PaperEndpoints.kt` lis
 | `WorldApiPlugin.kt`, `core/` | Startup and shutdown; `MainThread.kt` runs Bukkit calls on the server thread, with a timeout |
 | `config/` | `config.yml` through kaml in strict mode; an unknown key is an error, not a silent default |
 | `api/` | Ktor server, the endpoint DSL, auth, permissions and groups (`Scope.kt`), rate limits, trusted proxies, the HTTPS warning (`Exposure.kt`), and the OpenAPI generator |
-| `files/` | `/files`: which paths may be read or written (`ServerFiles`), paged and grep reads, writes with backups, and key edits in YAML, .properties, and JSON (`ConfigValues`) |
+| `files/` | `/files`: which paths may be read or written (`ServerFiles`), paged and grep reads, downloads (a file as it is, the rest as a zip streamed by `ServerFiles.zip`), writes with backups, and key edits in YAML, .properties, and JSON (`ConfigValues`) |
 | `routes/` | One file per area; each endpoint declares its permission (and `orScopes`, `also` where they apply), so the router and `docs/openapi.json` come from the same list |
 | `events/` | `Topic` (every stream and its privacy), listeners, the sampler for state topics, snapshots, and `Visibility`, which strips what anonymous clients mustn't see |
 | `ws/` | The WebSocket hub: per-client outboxes, state topics coalesce, event topics drop the oldest |

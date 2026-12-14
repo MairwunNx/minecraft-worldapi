@@ -5,8 +5,10 @@ import com.mairwunnx.worldapi.api.badRequest
 import com.mairwunnx.worldapi.api.conflict
 import com.mairwunnx.worldapi.api.notFound
 import io.ktor.http.HttpStatusCode
+import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
@@ -16,12 +18,17 @@ import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.HexFormat
+import java.util.zip.Deflater
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.io.path.extension
 import kotlin.io.path.fileSize
 import kotlin.io.path.getLastModifiedTime
@@ -670,6 +677,120 @@ class ServerFiles(
         Files.walk(path).use { it.toList() }.asReversed().forEach { Files.deleteIfExists(it) }
     }
 
+    // ---- Downloading ----
+
+    /** A file or folder bound for an archive, by [name] relative to the server folder. */
+    class Packed(val path: Path, val name: String, val directory: Boolean, val size: Long, val modified: FileTime)
+
+    class Pack(val entries: List<Packed>, val files: Int, val bytes: Long)
+
+    /**
+     * What a download of [starts] holds: each file, and each folder when there's no [name] filter, so empty ones come too,
+     * named relative to the server folder, each once however the starts overlap. [name] keeps the files matching a glob
+     * relative to the start they lie in. What's [denied], links out of the server folder, and what [visible] refuses
+     * (logs/ without logs:read) stay out; folder links aren't followed. More than [maxBytes] or [maxFiles] answers
+     * 413 `too_large` before anything is sent.
+     */
+    fun pack(starts: List<Path>, name: Glob?, maxBytes: Long, maxFiles: Int = DOWNLOAD_FILES, visible: (String) -> Boolean = { true }): Pack {
+        val seen = HashSet<String>()
+        val entries = ArrayList<Packed>()
+        var files = 0
+        var bytes = 0L
+
+        fun tooLarge(what: String): Nothing = throw ApiException(
+            HttpStatusCode.PayloadTooLarge, "too_large",
+            "$what; one download takes up to ${size(maxBytes)} (limits.maxDownloadBytes) and $maxFiles files. Narrow path, or pick files with name",
+        )
+
+        fun add(path: Path, directory: Boolean) {
+            val relative = relative(path)
+            if (relative.isEmpty() || !seen.add(relative)) return
+            val attributes = runCatching { Files.readAttributes(path, BasicFileAttributes::class.java) }.getOrNull() ?: return
+            if (!directory) {
+                files++
+                bytes += attributes.size()
+                if (files > maxFiles) tooLarge("${starts.joinToString { relative(it).ifEmpty { "The server folder" } }} holds more than $maxFiles files")
+            }
+            entries += Packed(path, relative, directory, if (directory) 0 else attributes.size(), attributes.lastModifiedTime())
+        }
+
+        fun matches(start: Path, file: Path) = name == null || name.matches(if (file == start) file.name else start.relativize(file).toString().replace('\\', '/'))
+
+        fun walk(dir: Path, start: Path) {
+            val inside = try {
+                Files.list(dir).use { it.toList() }
+            } catch (_: java.io.IOException) {
+                return
+            }
+            val sorted = inside.filter { !denied(it) && linkStaysInside(it) && visible(relative(it)) }
+                .sortedWith(compareBy<Path>({ it.name.lowercase() }, { it.name }))
+            for (path in sorted) {
+                if (Files.isSymbolicLink(path) && path.isDirectory()) continue
+                if (path.isDirectory()) {
+                    if (name == null) add(path, true)
+                    walk(path, start)
+                } else if (path.isRegularFile() && matches(start, path)) add(path, false)
+            }
+        }
+
+        for (start in starts) {
+            if (!Files.exists(start)) notFound("file_not_found", "No file or folder ${relative(start)}")
+            if (start.isRegularFile()) {
+                if (matches(start, start)) add(start, false)
+            } else {
+                if (name == null) add(start, true)
+                walk(start, start)
+            }
+        }
+        if (bytes > maxBytes) tooLarge("That's ${size(bytes)} in $files ${if (files == 1) "file" else "files"}")
+        return Pack(entries, files, bytes)
+    }
+
+    /**
+     * Writes [pack] to [out] as a zip as it reads, never a whole file in memory. Entries keep their modification times;
+     * what's compressed already goes in without another pass. A file gone since [pack] stays out.
+     */
+    fun zip(pack: Pack, out: OutputStream) {
+        val zip = ZipOutputStream(BufferedOutputStream(out, 65_536))
+        for (entry in pack.entries) {
+            if (entry.directory) {
+                zip.putNextEntry(ZipEntry(entry.name + "/").apply { lastModifiedTime = entry.modified })
+                zip.closeEntry()
+                continue
+            }
+            val input = try {
+                Files.newInputStream(entry.path)
+            } catch (_: java.io.IOException) {
+                continue
+            }
+            input.use {
+                val packed = entry.name.substringAfterLast('.', "").lowercase() in COMPRESSED
+                zip.setLevel(if (packed) Deflater.NO_COMPRESSION else Deflater.DEFAULT_COMPRESSION)
+                zip.putNextEntry(ZipEntry(entry.name).apply { lastModifiedTime = entry.modified })
+                it.transferTo(zip)
+                zip.closeEntry()
+            }
+        }
+        zip.finish()
+        zip.flush()
+    }
+
+    /** A file's SHA-256 in hex and its size, read in pieces. */
+    fun digest(path: Path): Pair<String, Long> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(65_536)
+        var size = 0L
+        Files.newInputStream(path).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+                size += read
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest()) to size
+    }
+
     // ---- Listing ----
 
     /**
@@ -896,6 +1017,20 @@ class ServerFiles(
 
         /** Characters a search shows of one line; a longer one is cut around its match. */
         const val SEARCH_LINE_CHARS = 500
+
+        /** Files one download may hold; walking more would take long and fill memory with paths. */
+        const val DOWNLOAD_FILES = 200_000
+
+        /** Formats that compress their own data: deflating them again costs time and saves nothing. */
+        private val COMPRESSED = setOf("mca", "mcc", "gz", "zip", "jar", "png", "jpg", "jpeg", "webp", "ogg", "mp3", "xz", "bz2", "zst", "7z", "rar", "lz4")
+
+        /** Bytes for people: 1.5 GiB, 12 MiB, 300 bytes. */
+        fun size(bytes: Long): String = when {
+            bytes >= 1L shl 30 -> "%.1f GiB".format(java.util.Locale.ROOT, bytes / (1L shl 30).toDouble())
+            bytes >= 1L shl 20 -> "%.1f MiB".format(java.util.Locale.ROOT, bytes / (1L shl 20).toDouble())
+            bytes >= 1L shl 10 -> "%.1f KiB".format(java.util.Locale.ROOT, bytes / (1L shl 10).toDouble())
+            else -> "$bytes bytes"
+        }
 
         private val STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC)
 

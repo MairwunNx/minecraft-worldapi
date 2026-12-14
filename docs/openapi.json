@@ -1725,6 +1725,140 @@
                 }
             }
         },
+        "/files/download": {
+            "get": {
+                "operationId": "getFilesDownload",
+                "summary": "Download a file as it is, or folders and several files as a zip",
+                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. One `path` naming a regular file comes as it is: `application/octet-stream` with `Content-Length`, its name in `Content-Disposition`, and its SHA-256 in hex in `X-SHA256`, as /files/read gives it. A folder, or several `path`s, come as a zip (`application/zip`) that Windows Explorer, macOS, and Linux (`unzip`, `bsdtar`) open without extra programs: entries keep their paths relative to the server folder and their modification times, and what the client can't see stays out, logs/ among it without logs:read. `name` keeps the files matching a glob relative to each `path`, as in GET /files/search, and leaves empty folders out. WorldAPI counts the size before it sends a byte: over limits.maxDownloadBytes (1 GiB by default) or 200000 files, it answers 413 too_large with the size. A running server writes world files as it goes, so for a consistent copy of a world call POST /server/save first.\n\nPermission: `files:read` or `logs:read`.",
+                "tags": [
+                    "Files"
+                ],
+                "x-scope": "files:read",
+                "x-scopes-any": [
+                    "files:read",
+                    "logs:read"
+                ],
+                "security": [
+                    {
+                        "bearer": [
+                            "files:read"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "path",
+                        "in": "query",
+                        "required": false,
+                        "description": "A file or folder; give it more than once for several. The server folder itself when absent",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "required": false,
+                        "description": "Only files whose path relative to their path matches this glob",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/octet-stream": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "application/zip": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unknown token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The token lacks the permission",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "Larger than the server sends at once",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit hit; see Retry-After",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The server thread didn't answer in time",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/files/edit": {
             "post": {
                 "operationId": "postFilesEdit",

@@ -13,8 +13,10 @@ import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -24,7 +26,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.HexFormat
+import java.util.zip.ZipInputStream
 import java.util.logging.Logger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
@@ -56,7 +64,7 @@ class FileRoutesTest {
     private fun json(body: String) = Json.parseToJsonElement(body).jsonObject
     private fun code(body: String) = json(body)["error"]!!.jsonObject["code"]!!.jsonPrimitive.content
 
-    private fun test(block: suspend ApplicationTestBuilder.(TestApi) -> Unit) = TestApi(config).use { fake ->
+    private fun test(config: WorldApiConfig = this.config, block: suspend ApplicationTestBuilder.(TestApi) -> Unit) = TestApi(config).use { fake ->
         val hub = WebSocketHub(fake.ref::get, { null }) { _, _ -> emptyList() }
         testApplication {
             application { HttpServer(fake.api, fileRoutes, hub, Logger.getAnonymousLogger()).configure(this) }
@@ -434,5 +442,101 @@ class FileRoutesTest {
         assertEquals(HttpStatusCode.OK, send(writer, "PUT", "write", """{"path":"plugins/New/sub/config.yml","content":"a: 1\n","createFolders":true}""").status)
         assertEquals("a: 1\n", fake.root.resolve("plugins/New/sub/config.yml").readText())
         assertEquals("file_denied", code(send(writer, "PUT", "write", """{"path":"plugins/Private/x/y.yml","content":"a: 1","createFolders":true}""").bodyAsText()))
+    }
+
+    private suspend fun ApplicationTestBuilder.download(token: String, vararg query: Pair<String, String>) = client.get("/api/v1/files/download") {
+        bearerAuth(token)
+        query.forEach { (key, value) -> parameter(key, value) }
+    }
+
+    /** A zip's entries by name, folders ending in a slash, with their bytes and modification times. */
+    private fun unzip(bytes: ByteArray): Map<String, Pair<ByteArray, FileTime?>> = buildMap {
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                put(entry.name, zip.readAllBytes() to entry.lastModifiedTime)
+            }
+        }
+    }
+
+    @Test
+    fun `one file downloads byte for byte with its sha256`() = test { fake ->
+        val bytes = ByteArray(300_000) { (it * 31 + it / 7).toByte() }
+        fake.root.resolve("world").createDirectories()
+        Files.write(fake.root.resolve("world/level.dat"), bytes)
+        val answer = download(reader, "path" to "world/level.dat")
+        assertEquals(HttpStatusCode.OK, answer.status)
+        assertTrue(answer.bodyAsBytes().contentEquals(bytes))
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), answer.headers["X-SHA256"])
+        assertEquals("300000", answer.headers[HttpHeaders.ContentLength])
+        assertEquals(ContentType.Application.OctetStream, ContentType.parse(answer.headers[HttpHeaders.ContentType]!!).withoutParameters())
+        assertContains(answer.headers[HttpHeaders.ContentDisposition]!!, "filename=\"level.dat\"")
+    }
+
+    @Test
+    fun `a folder downloads as a zip of what the client may read`() = test { fake ->
+        val modified = FileTime.from(Instant.parse("2026-01-02T03:04:05Z"))
+        for (path in listOf("server.properties", "logs/latest.log", "plugins/TAB/config.yml", "plugins/Private/key.yml", "plugins/Public/key.secret", "world/region/r.0.0.mca")) {
+            fake.root.resolve(path).parent.createDirectories()
+            fake.root.resolve(path).writeText("text of $path")
+            Files.setLastModifiedTime(fake.root.resolve(path), modified)
+        }
+        fake.root.resolve("world/empty").createDirectories()
+        fake.own.resolve("config.yml").writeText("tokens: []")
+        val answer = download(reader)
+        assertEquals(HttpStatusCode.OK, answer.status)
+        assertEquals(ContentType.Application.Zip, ContentType.parse(answer.headers[HttpHeaders.ContentType]!!).withoutParameters())
+        assertContains(answer.headers[HttpHeaders.ContentDisposition]!!, "server.zip")
+        val zip = unzip(answer.bodyAsBytes())
+        assertEquals(
+            listOf("plugins/", "plugins/Public/", "plugins/TAB/", "plugins/TAB/config.yml", "server.properties", "world/", "world/empty/", "world/region/", "world/region/r.0.0.mca"),
+            zip.keys.sorted(),
+        )
+        assertEquals("text of world/region/r.0.0.mca", zip.getValue("world/region/r.0.0.mca").first.decodeToString())
+        assertEquals(modified.toInstant(), zip.getValue("server.properties").second!!.toInstant())
+        assertTrue(unzip(download(owner).bodyAsBytes()).containsKey("logs/latest.log"))
+        assertEquals(listOf("logs/", "logs/latest.log"), unzip(download(logger).bodyAsBytes()).keys.sorted())
+        // Several paths and a name: only matching files, each once however the paths overlap.
+        val picked = client.get("/api/v1/files/download") {
+            bearerAuth(reader)
+            parameter("path", "plugins")
+            parameter("path", "plugins/TAB")
+            parameter("path", "world")
+            parameter("name", "**/*.{yml,mca}")
+        }
+        assertContains(picked.headers[HttpHeaders.ContentDisposition]!!, "files.zip")
+        assertEquals(listOf("plugins/TAB/config.yml", "world/region/r.0.0.mca"), unzip(picked.bodyAsBytes()).keys.sorted())
+        assertContains(download(reader, "path" to "world").headers[HttpHeaders.ContentDisposition]!!, "world.zip")
+        assertEquals(HttpStatusCode.NotFound, download(reader, "path" to "world", "name" to "*.json").status)
+    }
+
+    @Test
+    fun `closed paths and logs without logs read don't download`() = test { fake ->
+        for (path in listOf("logs/latest.log", "plugins/Private/key.yml", "plugins/Public/key.secret")) {
+            fake.root.resolve(path).parent.createDirectories()
+            fake.root.resolve(path).writeText("x")
+        }
+        fake.own.resolve("config.yml").writeText("tokens: []")
+        for (path in listOf("logs", "logs/latest.log")) assertEquals("missing_scope", code(download(reader, "path" to path).bodyAsText()), path)
+        assertEquals(HttpStatusCode.Forbidden, download(logger, "path" to "plugins").status)
+        for (path in listOf("plugins/Private", "plugins/Private/key.yml", "plugins/Public/key.secret", "plugins/WorldAPI", "plugins/WorldAPI/config.yml", "../outside")) {
+            assertTrue(download(owner, "path" to path).status.value in setOf(400, 403), path)
+        }
+        assertEquals(HttpStatusCode.NotFound, download(owner, "path" to "missing.txt").status)
+    }
+
+    @Test
+    fun `more than limits maxDownloadBytes answers 413 before sending`() = test(config.copy(limits = config.limits.copy(maxDownloadBytes = 10))) { fake ->
+        fake.root.resolve("world").createDirectories()
+        fake.root.resolve("world/a.dat").writeText("0123456789abc")
+        fake.root.resolve("small.txt").writeText("tiny")
+        for (path in listOf("world/a.dat", "world")) {
+            val answer = download(reader, "path" to path)
+            assertEquals(HttpStatusCode.PayloadTooLarge, answer.status, path)
+            assertEquals("too_large", code(answer.bodyAsText()), path)
+            assertContains(answer.bodyAsText(), "13 bytes")
+            assertContains(answer.bodyAsText(), "limits.maxDownloadBytes")
+        }
+        assertEquals("tiny", download(reader, "path" to "small.txt").bodyAsText())
     }
 }

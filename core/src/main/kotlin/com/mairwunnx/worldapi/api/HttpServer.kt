@@ -28,6 +28,7 @@ import io.ktor.utils.io.readRemaining
 import kotlinx.io.readByteArray
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -167,6 +168,13 @@ class HttpServer<A : WorldApi>(
                 try {
                     val body = endpoint.body?.let { decode(it, receiveLimited(call)) }
                     val result = apiCall.(endpoint.handler)(body)
+                    if (result is Download) {
+                        status = HttpStatusCode.OK
+                        call.response.header(HttpHeaders.ContentDisposition, attachment(result.fileName))
+                        result.headers.forEach { (name, value) -> call.response.header(name, value) }
+                        call.respondOutputStream(result.contentType, HttpStatusCode.OK, result.length) { result.write(this) }
+                        return@handle
+                    }
                     @Suppress("UNCHECKED_CAST")
                     val response = endpoint.response as KSerializer<Any?>?
                     status = if (response == null) HttpStatusCode.NoContent else endpoint.status
@@ -324,6 +332,15 @@ class HttpServer<A : WorldApi>(
             </html>
         """.trimIndent()
     }
+}
+
+/**
+ * `Content-Disposition` for a download: the name in ASCII for old clients, and in UTF-8 as RFC 6266 has it.
+ */
+internal fun attachment(name: String): String {
+    val ascii = name.map { if (it.code in 0x20..0x7e && it != '"' && it != '\\') it else '_' }.joinToString("")
+    val encoded = java.net.URLEncoder.encode(name, Charsets.UTF_8).replace("+", "%20").replace("*", "%2A")
+    return "attachment; filename=\"$ascii\"; filename*=UTF-8''$encoded"
 }
 
 /**

@@ -311,6 +311,8 @@ data class Limits(
     val maxBackupBytes: Long = 8_388_608,
     /** Bytes one copy in POST /files/operations may take, a folder with everything inside counted whole. */
     val maxCopyBytes: Long = 1_073_741_824,
+    /** Bytes one GET /files/download may send, a folder's files counted whole before the first byte. */
+    val maxDownloadBytes: Long = 1_073_741_824,
 )
 
 /** `/files` and the panel's file pages. */

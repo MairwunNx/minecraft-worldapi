@@ -100,8 +100,13 @@ class OpenApi(private val title: String, private val version: String) {
                 put("required", param.required)
                 put("description", param.description)
                 putJsonObject("schema") {
-                    put("type", param.type.schema)
-                    param.values?.let { values -> put("enum", JsonArray(values.map(::JsonPrimitive))) }
+                    if (param.repeated) {
+                        put("type", "array")
+                        putJsonObject("items") { put("type", param.type.schema) }
+                    } else {
+                        put("type", param.type.schema)
+                        param.values?.let { values -> put("enum", JsonArray(values.map(::JsonPrimitive))) }
+                    }
                 }
             }
         }
@@ -114,7 +119,14 @@ class OpenApi(private val title: String, private val version: String) {
         }
         putJsonObject("responses") {
             val response = endpoint.response
-            if (response == null) {
+            if (endpoint.produces.isNotEmpty()) {
+                putJsonObject("200") {
+                    put("description", "OK")
+                    putJsonObject("content") {
+                        endpoint.produces.forEach { type -> putJsonObject(type) { putJsonObject("schema") { put("type", "string"); put("format", "binary") } } }
+                    }
+                }
+            } else if (response == null) {
                 putJsonObject("204") { put("description", "Done") }
             } else {
                 putJsonObject(endpoint.status.value.toString()) {
@@ -126,7 +138,8 @@ class OpenApi(private val title: String, private val version: String) {
                 if (endpoint.body != null || endpoint.query.isNotEmpty() || endpoint.pathParams.isNotEmpty()) add(400 to "Invalid request")
                 add(401 to "Missing or unknown token")
                 add(403 to "The token lacks the permission")
-                if (endpoint.pathParams.isNotEmpty()) add(404 to "Not found")
+                if (endpoint.pathParams.isNotEmpty() || endpoint.produces.isNotEmpty()) add(404 to "Not found")
+                if (endpoint.produces.isNotEmpty()) add(413 to "Larger than the server sends at once")
                 add(429 to "Rate limit hit; see Retry-After")
                 add(503 to "The server thread didn't answer in time")
             }

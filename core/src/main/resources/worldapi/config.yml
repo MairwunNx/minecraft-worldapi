@@ -215,6 +215,8 @@ limits:
   # or replaces it, and copies up to maxCopyBytes (1 GiB) at once.
   maxBackupBytes: 8388608
   maxCopyBytes: 1073741824
+  # GET /files/download sends up to this many bytes (1 GiB) at once, a file or a folder as a zip.
+  maxDownloadBytes: 1073741824
 
 files:
   # /files and the admin panel's Files page reach every file in the server folder but

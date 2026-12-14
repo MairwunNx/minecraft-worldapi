@@ -2,6 +2,7 @@ package com.mairwunnx.worldapi.routes
 
 import com.mairwunnx.worldapi.api.ApiCall
 import com.mairwunnx.worldapi.api.ApiException
+import com.mairwunnx.worldapi.api.Download
 import com.mairwunnx.worldapi.api.ErrorDetail
 import com.mairwunnx.worldapi.api.Scope
 import com.mairwunnx.worldapi.api.SyntaxError
@@ -9,6 +10,7 @@ import com.mairwunnx.worldapi.api.badRequest
 import com.mairwunnx.worldapi.api.boolean
 import com.mairwunnx.worldapi.api.endpoints
 import com.mairwunnx.worldapi.api.integer
+import com.mairwunnx.worldapi.api.notFound
 import com.mairwunnx.worldapi.api.string
 import com.mairwunnx.worldapi.files.ConfigValues
 import com.mairwunnx.worldapi.files.Glob
@@ -36,6 +38,7 @@ import com.mairwunnx.worldapi.model.FileWritten
 import com.mairwunnx.worldapi.model.FolderSummary
 import com.mairwunnx.worldapi.model.FoundFile
 import com.mairwunnx.worldapi.model.FoundLine
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import java.io.File
 import java.io.IOException
@@ -211,6 +214,57 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
                     else -> "Writing programs needs host:execute"
                 },
             )
+        }
+    }
+
+    download(
+        "/files/download", "Download a file as it is, or folders and several files as a zip",
+        description = "$ACCESS One `path` naming a regular file comes as it is: `application/octet-stream` with `Content-Length`, its name in `Content-Disposition`, " +
+            "and its SHA-256 in hex in `X-SHA256`, as /files/read gives it. A folder, or several `path`s, come as a zip (`application/zip`) that Windows Explorer, " +
+            "macOS, and Linux (`unzip`, `bsdtar`) open without extra programs: entries keep their paths relative to the server folder and their modification times, " +
+            "and what the client can't see stays out, logs/ among it without logs:read. `name` keeps the files matching a glob relative to each `path`, as in GET /files/search, " +
+            "and leaves empty folders out. WorldAPI counts the size before it sends a byte: over limits.maxDownloadBytes (1 GiB by default) or 200000 files, " +
+            "it answers 413 too_large with the size. A running server writes world files as it goes, so for a consistent copy of a world call POST /server/save first.",
+        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
+        query = listOf(
+            string("path", "A file or folder; give it more than once for several. The server folder itself when absent", repeated = true),
+            string("name", "Only files whose path relative to their path matches this glob"),
+        ),
+        produces = listOf("application/octet-stream", "application/zip"),
+    ) {
+        val files = api.files
+        val paths = queries("path").ifEmpty { listOf("") }
+        if (paths.size > 50) badRequest("Give at most 50 paths")
+        paths.forEach { requireAccess(files, it) }
+        val name = query("name")?.takeIf { it.isNotBlank() }?.let { runCatching { Glob(it) }.getOrElse { error -> badRequest("name isn't a valid glob: ${error.message}") } }
+        val starts = paths.map { files.resolve(it, Access.READ) }.distinct()
+        val logs = principal.has(Scope.LOGS_READ)
+        val rest = principal.has(Scope.FILES_READ)
+        val max = config.limits.maxDownloadBytes
+        val single = starts.singleOrNull()?.takeIf { it.isRegularFile() && name == null }
+        withContext(Dispatchers.IO) {
+            if (single != null) {
+                val file = files.requireFile(single, Access.READ)
+                val size = file.fileSize()
+                if (size > max) throw ApiException(
+                    HttpStatusCode.PayloadTooLarge, "too_large",
+                    "${files.relative(file)} is ${ServerFiles.size(size)}; one download takes up to ${ServerFiles.size(max)} (limits.maxDownloadBytes)",
+                )
+                // The hash and the length come from one read, and the answer sends exactly those bytes.
+                val (sha256, length) = files.digest(file)
+                Download(ContentType.Application.OctetStream, file.fileName.toString(), length, mapOf("X-SHA256" to sha256)) { out ->
+                    Files.newInputStream(file).use { input -> copy(input, out, length) }
+                }
+            } else {
+                val pack = files.pack(starts, name, max) { if (underLogs(it)) logs else rest }
+                if (pack.entries.isEmpty()) notFound("file_not_found", "Nothing to download: ${if (name != null) "no file you may read matches name" else "nothing you may read is there"}")
+                val zipName = when {
+                    starts.size > 1 -> "files.zip"
+                    starts[0] == files.root -> "server.zip"
+                    else -> starts[0].fileName.toString() + ".zip"
+                }
+                Download(ContentType.Application.Zip, zipName, null) { out -> files.zip(pack, out) }
+            }
         }
     }
 
@@ -400,6 +454,19 @@ private fun auditLine(done: FileOperationDone) = buildString {
     append(": ${done.files} files, ${done.folders} folders, ${done.bytes} bytes")
     if (done.backup != null) append(", backup ${done.backup}")
     if (done.permanent) append(", for good")
+}
+
+/** Copies exactly [length] bytes, or what's left of a file that shrank since it was measured. */
+private fun copy(input: java.io.InputStream, out: java.io.OutputStream, length: Long) {
+    val buffer = ByteArray(65_536)
+    var left = length
+    while (left > 0) {
+        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+        if (read < 0) break
+        out.write(buffer, 0, read)
+        left -= read
+    }
+    out.flush()
 }
 
 /** How long one GET /files/search may run. */

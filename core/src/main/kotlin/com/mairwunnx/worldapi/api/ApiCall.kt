@@ -38,6 +38,12 @@ class ApiCall<out A : WorldApi>(val call: ApplicationCall, val endpoint: Endpoin
         return call.request.queryParameters[name]?.takeIf { it.isNotEmpty() }
     }
 
+    /** Every value of a [QueryParam.repeated] parameter, blank ones left out. */
+    fun queries(name: String): List<String> {
+        check(endpoint.query.any { it.name == name && it.repeated }) { "Query parameter $name isn't declared as repeated on ${endpoint.path}" }
+        return call.request.queryParameters.getAll(name).orEmpty().filter { it.isNotBlank() }
+    }
+
     fun int(name: String): Int? = query(name)?.let { it.toIntOrNull() ?: badRequest("$name must be an integer") }
     fun long(name: String): Long? = query(name)?.let { it.toLongOrNull() ?: badRequest("$name must be an integer") }
     fun double(name: String): Double? = query(name)?.let { it.toDoubleOrNull()?.takeIf(Double::isFinite) ?: badRequest("$name must be a number") }
