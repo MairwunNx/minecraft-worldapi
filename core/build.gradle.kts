@@ -19,6 +19,12 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     api("com.charleskorn.kaml:kaml:0.104.0")
+    // kaml's parser, which kaml keeps to itself; /files checks YAML configs with it before writing them.
+    implementation("it.krzeminski:snakeyaml-engine-kmp:4.0.1")
+    // Ktor brings it too; /files checks HOCON configs with it before writing them.
+    implementation("com.typesafe:config:1.4.10")
+    // Checks TOML configs (NeoForge's and many mods') before /files writes them.
+    implementation("org.tomlj:tomlj:1.1.1")
     api("org.jetbrains.exposed:exposed-core:$exposedVersion")
     api("org.jetbrains.exposed:exposed-jdbc:$exposedVersion")
     api("com.zaxxer:HikariCP:7.1.0")

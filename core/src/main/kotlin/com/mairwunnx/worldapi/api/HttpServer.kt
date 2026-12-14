@@ -109,7 +109,7 @@ class HttpServer<A : WorldApi>(
             }
         }
         install(StatusPages) {
-            exception<ApiException> { call, error -> call.error(error.status, error.code, error.message) }
+            exception<ApiException> { call, error -> call.error(error.status, error.code, error.message, error.syntax) }
             exception<SerializationException> { call, error -> call.error(HttpStatusCode.BadRequest, "invalid_body", error.message ?: "Invalid JSON") }
             // Bukkit and the game reject bad arguments with IllegalArgumentException; its message tells the caller what was wrong.
             exception<IllegalArgumentException> { call, error -> call.error(HttpStatusCode.BadRequest, "invalid_request", error.message ?: "Invalid request") }
@@ -330,6 +330,6 @@ class HttpServer<A : WorldApi>(
     }
 }
 
-private suspend fun ApplicationCall.error(status: HttpStatusCode, code: String, message: String) {
-    respondText(ApiJson.encodeToString(ErrorBody.serializer(), ErrorBody(ErrorDetail(code, message))), ContentType.Application.Json, status)
+private suspend fun ApplicationCall.error(status: HttpStatusCode, code: String, message: String, syntax: SyntaxError? = null) {
+    respondText(ApiJson.encodeToString(ErrorBody.serializer(), ErrorBody(ErrorDetail(code, message, syntax))), ContentType.Application.Json, status)
 }

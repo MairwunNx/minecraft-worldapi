@@ -213,6 +213,47 @@ class FileRoutesTest {
     private fun sha256(text: String) = com.mairwunnx.worldapi.files.ServerFiles.sha256(text.toByteArray())
 
     @Test
+    fun `a config that wouldn't parse is refused with where and why, unless forced or broken before`() = test { fake ->
+        val config = fake.root.resolve("plugins/Some").createDirectories().resolve("config.yml")
+        config.writeText("settings:\n  a: 1\n  b: 2\n")
+
+        val refused = send(writer, "POST", "edit", """{"path":"plugins/Some/config.yml","edits":[{"oldText":"  b: 2","newText":"\tb: 2"}]}""")
+        assertEquals(HttpStatusCode.BadRequest, refused.status, refused.bodyAsText())
+        val error = json(refused.bodyAsText())["error"]!!.jsonObject
+        assertEquals("invalid_syntax", error["code"]!!.jsonPrimitive.content)
+        val syntax = error["syntax"]!!.jsonObject
+        assertEquals("yaml", syntax["format"]!!.jsonPrimitive.content)
+        assertEquals(3, syntax["line"]!!.jsonPrimitive.content.toInt())
+        assertEquals(1, syntax["column"]!!.jsonPrimitive.content.toInt())
+        assertEquals("1\tsettings:\n2\t  a: 1\n3\t\tb: 2\n", syntax["context"]!!.jsonPrimitive.content)
+        assertEquals("settings:\n  a: 1\n  b: 2\n", config.readText())
+        // A dry run refuses it the same way, and a JSON list file too.
+        assertEquals(HttpStatusCode.BadRequest, send(writer, "PUT", "write", """{"path":"plugins/Some/config.yml","content":"a: 1\na: 2\n","dryRun":true}""").status)
+        val list = send(owner, "PUT", "write", """{"path":"ops.json","content":"[\n  {\"name\": \"a\",}\n]\n"}""")
+        assertEquals("invalid_syntax", code(list.bodyAsText()))
+        assertFalse(Files.exists(fake.root.resolve("ops.json")))
+
+        // force writes it and says so.
+        val forced = send(writer, "PUT", "write", """{"path":"plugins/Some/config.yml","content":"a: \"open\n","force":true}""")
+        assertEquals(HttpStatusCode.OK, forced.status, forced.bodyAsText())
+        val forcedAnswer = json(forced.bodyAsText())
+        assertEquals("yaml", forcedAnswer["checkedAs"]!!.jsonPrimitive.content)
+        assertContains(forcedAnswer["warnings"]!!.jsonArray.single().jsonPrimitive.content, "written anyway because of force")
+        assertEquals("a: \"open\n", config.readText())
+
+        // The file is broken now, so a step that doesn't fix it yet goes through with a warning, and the step that does goes through clean.
+        val step = json(send(writer, "PUT", "write", """{"path":"plugins/Some/config.yml","content":"a: \"open\nb: 1\n"}""").bodyAsText())
+        assertContains(step["warnings"]!!.jsonArray.single().jsonPrimitive.content, "already invalid before this change at line")
+        val fixed = json(send(writer, "POST", "edit", """{"path":"plugins/Some/config.yml","edits":[{"oldText":"a: \"open","newText":"a: \"closed\""}]}""").bodyAsText())
+        assertEquals(0, fixed["warnings"]!!.jsonArray.size)
+        assertEquals("a: \"closed\"\nb: 1\n", config.readText())
+
+        // Files WorldAPI doesn't parse go as they are.
+        val text = json(send(writer, "PUT", "write", """{"path":"notes.txt","content":"a: \"open\n"}""").bodyAsText())
+        assertFalse("checkedAs" in text)
+    }
+
+    @Test
     fun `a dry run checks everything, answers with the diff, and writes nothing`() = test { fake ->
         val properties = fake.root.resolve("server.properties")
         properties.writeText("motd=Old\npvp=true\n")

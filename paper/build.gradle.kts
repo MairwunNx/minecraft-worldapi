@@ -113,7 +113,7 @@ tasks.shadowJar {
         exclude(dependency("org.checkerframework:.*"))
     }
     listOf(
-        "kotlin", "kotlinx", "io.ktor", "com.charleskorn.kaml", "it.krzeminski.snakeyaml", "okio", "net.thauvin", "com.typesafe.config",
+        "kotlin", "kotlinx", "io.ktor", "com.charleskorn.kaml", "it.krzeminski.snakeyaml", "okio", "net.thauvin", "com.typesafe.config", "org.tomlj", "org.antlr.v4",
         "org.jetbrains.exposed", "com.zaxxer.hikari", "org.postgresql", "org.mariadb.jdbc", "org.bstats",
     )
         .forEach { relocate(it, "com.mairwunnx.worldapi.libs.$it") }

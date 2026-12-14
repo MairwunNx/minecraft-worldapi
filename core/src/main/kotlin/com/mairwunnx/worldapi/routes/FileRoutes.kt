@@ -1,6 +1,8 @@
 package com.mairwunnx.worldapi.routes
 
 import com.mairwunnx.worldapi.api.ApiCall
+import com.mairwunnx.worldapi.api.ApiException
+import com.mairwunnx.worldapi.api.SyntaxError
 import com.mairwunnx.worldapi.api.Scope
 import com.mairwunnx.worldapi.api.endpoints
 import com.mairwunnx.worldapi.api.badRequest
@@ -11,6 +13,7 @@ import com.mairwunnx.worldapi.files.ConfigValues
 import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
+import com.mairwunnx.worldapi.files.Syntax
 import com.mairwunnx.worldapi.files.TextDiff
 import com.mairwunnx.worldapi.model.ConfigFiles
 import com.mairwunnx.worldapi.model.ExtensionCount
@@ -25,6 +28,7 @@ import com.mairwunnx.worldapi.model.FoundLine
 import com.mairwunnx.worldapi.model.FileSet
 import com.mairwunnx.worldapi.model.FileWrite
 import com.mairwunnx.worldapi.model.FileWritten
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -41,7 +45,10 @@ private const val WRITES = "Needs files:write, which no group but owner has unle
     "(limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: " +
     "it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile. " +
     "The answer shows the change as a unified diff (`diff`, cut at 8 KiB). With `dryRun: true` WorldAPI checks everything a write checks, " +
-    "the permissions, expectedSha256, and the edits, and answers with the diff and the sha256 the file would have, but writes nothing, keeps no backup, and leaves no audit entry."
+    "the permissions, expectedSha256, and the edits, and answers with the diff and the sha256 the file would have, but writes nothing, keeps no backup, and leaves no audit entry. " +
+    "Before writing, WorldAPI parses the result by its extension: yml and yaml, json and mcmeta, conf and hocon, toml, and the \\u escapes of .properties. " +
+    "A result that doesn't parse answers 400 invalid_syntax with `error.syntax`: the line, the column, the parser's message, and the lines around it, numbered; nothing is written. " +
+    "`force: true` writes it anyway and says so in `warnings`. A file broken before the change takes changes that don't fix it, with a warning, so it can be fixed step by step."
 
 val fileRoutes = endpoints("Files", Scope.FILES_READ) {
     get(
@@ -200,7 +207,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         val file = requireWritable(files, request.path)
         withContext(Dispatchers.IO) {
             val before = if (file.isRegularFile()) files.text(file) else ""
-            save(files, file, before, request.content, request.expectedSha256, "write", request.dryRun)
+            save(files, file, before, request.content, request.expectedSha256, "write", request.dryRun, request.force)
         }
     }
 
@@ -217,7 +224,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         withContext(Dispatchers.IO) {
             val before = files.text(file)
             val after = ConfigValues.edit(before, request.edits.map { ConfigValues.Edit(it.oldText, it.newText, it.replaceAll) })
-            save(files, file, before, after, request.expectedSha256, "edit ${request.edits.size}", request.dryRun)
+            save(files, file, before, after, request.expectedSha256, "edit ${request.edits.size}", request.dryRun, request.force)
         }
     }
 
@@ -233,7 +240,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         withContext(Dispatchers.IO) {
             val before = if (file.isRegularFile()) files.text(file) else ""
             val after = ConfigValues.set(file.fileName.toString(), before, request.values, api.yaml)
-            save(files, file, before, after, request.expectedSha256, "set ${request.values.keys.joinToString()}", request.dryRun)
+            save(files, file, before, after, request.expectedSha256, "set ${request.values.keys.joinToString()}", request.dryRun, request.force)
         }
     }
 
@@ -300,12 +307,16 @@ internal fun needsConsole(relative: String): Boolean = relative.lowercase() in C
 
 private val CONSOLE_FILES = setOf("ops.json", "permissions.yml")
 
-private suspend fun ApiCall<*>.save(files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String, dryRun: Boolean): FileWritten {
+private suspend fun ApiCall<*>.save(
+    files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String, dryRun: Boolean, force: Boolean,
+): FileWritten {
     val relative = files.relative(file)
     auditTarget = relative
     if (dryRun) auditDetail = "dry run of $action"
     if (needsConsole(relative)) require(Scope.SERVER_CONSOLE)
-    if (relative in api.listFiles) return applyList(files, file, before, after, expected, action, dryRun)
+    val warnings = checkSyntax(relative, before, after, force)
+    val checkedAs = Syntax.format(relative.substringAfterLast('/'))
+    if (relative in api.listFiles) return applyList(files, file, before, after, expected, action, dryRun).copy(checkedAs = checkedAs, warnings = warnings)
     if (dryRun) {
         val created = files.check(file, expected)
         val bytes = after.toByteArray(Charsets.UTF_8)
@@ -313,12 +324,34 @@ private suspend fun ApiCall<*>.save(files: ServerFiles, file: Path, before: Stri
         // A dry run changes nothing, so the audit log keeps it only when it was refused.
         audited = false
         return FileWritten(relative, ServerFiles.sha256(bytes), bytes.size.toLong(), created, null, diff.added, diff.removed,
-            "A dry run: nothing was written. Send the same request without dryRun to write it.", diff.text, diff.truncated, dryRun = true)
+            "A dry run: nothing was written. Send the same request without dryRun to write it.", diff.text, diff.truncated, dryRun = true,
+            checkedAs = checkedAs, warnings = warnings)
     }
     val written = files.write(file, after, expected, config.limits.fileBackups)
     val diff = TextDiff.unified(before, after, relative, written.created)
     auditDetail = "$action: +${diff.added} -${diff.removed} lines"
-    return FileWritten(relative, written.sha256, written.size, written.created, written.backup, diff.added, diff.removed, api.configNote, diff.text, diff.truncated)
+    return FileWritten(relative, written.sha256, written.size, written.created, written.backup, diff.added, diff.removed, api.configNote, diff.text, diff.truncated,
+        checkedAs = checkedAs, warnings = warnings)
+}
+
+/**
+ * Parses what a write would leave: a result that doesn't parse answers 400 invalid_syntax, unless [force] or the file
+ * was already broken before, since an agent fixing a file one edit at a time passes through broken states. Both then write with warnings.
+ */
+private fun checkSyntax(relative: String, before: String, after: String, force: Boolean): List<String> {
+    val name = relative.substringAfterLast('/')
+    val problem = Syntax.check(name, after) ?: return emptyList()
+    val format = problem.format.uppercase().let { if (it == "PROPERTIES") ".properties" else it }
+    val where = "line ${problem.line}" + (problem.column?.let { ", column $it" } ?: "")
+    val broken = Syntax.check(name, before)
+    if (broken != null) return listOf("already invalid before this change at line ${broken.line}; still not valid $format at $where: ${problem.message}")
+    if (force) return listOf("not valid $format at $where: ${problem.message}; written anyway because of force")
+    val context = numbered(Syntax.context(after, problem.line))
+    throw ApiException(
+        HttpStatusCode.BadRequest, "invalid_syntax",
+        "$relative wouldn't be valid $format at $where: ${problem.message}. Nothing was written: fix the text, or send force: true to write it anyway.",
+        SyntaxError(problem.format, problem.line, problem.column, problem.message, context),
+    )
 }
 
 /**

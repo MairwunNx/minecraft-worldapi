@@ -120,6 +120,8 @@ data class FileWrite(
     val expectedSha256: String? = null,
     /** Check everything and answer with the diff, writing nothing. */
     val dryRun: Boolean = false,
+    /** Write even when the result doesn't parse as its format (a template, a draft); the answer then carries warnings. */
+    val force: Boolean = false,
 )
 
 @Serializable
@@ -129,6 +131,8 @@ data class FileEdit(
     val expectedSha256: String? = null,
     /** Check everything and answer with the diff, writing nothing. */
     val dryRun: Boolean = false,
+    /** Write even when the result doesn't parse as its format (a template, a draft); the answer then carries warnings. */
+    val force: Boolean = false,
 )
 
 @Serializable
@@ -147,6 +151,8 @@ data class FileSet(
     val expectedSha256: String? = null,
     /** Check everything and answer with the diff, writing nothing. */
     val dryRun: Boolean = false,
+    /** Write even when the result doesn't parse as its format (a template, a draft); the answer then carries warnings. */
+    val force: Boolean = false,
 )
 
 @Serializable
@@ -172,6 +178,10 @@ data class FileWritten(
     val diffTruncated: Boolean = false,
     /** Nothing was written: the answer shows what the write would do. */
     val dryRun: Boolean = false,
+    /** The format WorldAPI parsed the result as before writing it (`yaml`, `json`, `hocon`, `toml`, `properties`); absent for files it doesn't check. */
+    val checkedAs: String? = null,
+    /** What was written despite a problem: a result that doesn't parse, written with force or into a file already broken before. */
+    val warnings: List<String> = emptyList(),
 )
 
 @Serializable
