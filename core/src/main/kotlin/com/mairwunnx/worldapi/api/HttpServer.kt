@@ -10,13 +10,17 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.createApplicationPlugin
+import io.ktor.server.application.hooks.CallFailed
+import io.ktor.server.application.hooks.ResponseBodyReadyForSend
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.content.TextContent
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.cors.routing.CORS
 import io.ktor.server.plugins.origin
-import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
@@ -108,18 +112,7 @@ class HttpServer<A : WorldApi>(
                 }
             }
         }
-        install(StatusPages) {
-            exception<ApiException> { call, error -> call.error(error.status, error.code, error.message, error.syntax, error.edit) }
-            exception<SerializationException> { call, error -> call.error(HttpStatusCode.BadRequest, "invalid_body", error.message ?: "Invalid JSON") }
-            // Bukkit and the game reject bad arguments with IllegalArgumentException; its message tells the caller what was wrong.
-            exception<IllegalArgumentException> { call, error -> call.error(HttpStatusCode.BadRequest, "invalid_request", error.message ?: "Invalid request") }
-            exception<Throwable> { call, error ->
-                logger.log(Level.WARNING, "${call.request.httpMethod.value} ${call.request.path()} failed", error)
-                call.error(HttpStatusCode.InternalServerError, "internal_error", "Something went wrong; the server log has details")
-            }
-            status(HttpStatusCode.NotFound) { call, _ -> call.error(HttpStatusCode.NotFound, "not_found", "No such endpoint") }
-            status(HttpStatusCode.MethodNotAllowed) { call, _ -> call.error(HttpStatusCode.MethodNotAllowed, "method_not_allowed", "This path doesn't take ${call.request.httpMethod.value}") }
-        }
+        install(errors(logger))
         // DNS rebinding: a page on another site can point its own name at 127.0.0.1, so a server that only listens there
         // trusts only requests that name the loopback, and browsers' requests from pages served elsewhere.
         intercept(io.ktor.server.application.ApplicationCallPipeline.Plugins) {
@@ -327,6 +320,37 @@ class HttpServer<A : WorldApi>(
             </body>
             </html>
         """.trimIndent()
+    }
+}
+
+/**
+ * Errors as JSON: a handler's exception, and the 404 and 405 routing answers without a body. Ktor's StatusPages did this,
+ * but it renders each handler, a Kotlin lambda, into a trace line even with tracing off, and on NeoForge that rendering
+ * through the relocated kotlin-reflect fails, which turned every error into a 500.
+ */
+private fun errors(logger: Logger) = createApplicationPlugin("WorldApiErrors") {
+    on(CallFailed) { call, error ->
+        when (error) {
+            is ApiException -> call.error(error.status, error.code, error.message, error.syntax, error.edit)
+            is SerializationException -> call.error(HttpStatusCode.BadRequest, "invalid_body", error.message ?: "Invalid JSON")
+            // Bukkit and the game reject bad arguments with IllegalArgumentException; its message tells the caller what was wrong.
+            is IllegalArgumentException -> call.error(HttpStatusCode.BadRequest, "invalid_request", error.message ?: "Invalid request")
+            else -> {
+                logger.log(Level.WARNING, "${call.request.httpMethod.value} ${call.request.path()} failed", error)
+                call.error(HttpStatusCode.InternalServerError, "internal_error", "Something went wrong; the server log has details")
+            }
+        }
+    }
+    on(ResponseBodyReadyForSend) { call, content ->
+        // Routing answers a path it doesn't know, or a method the path doesn't take, with a status and no body.
+        if (content !is OutgoingContent.NoContent) return@on
+        val status = content.status ?: call.response.status() ?: return@on
+        val error = when (status) {
+            HttpStatusCode.NotFound -> ErrorDetail("not_found", "No such endpoint")
+            HttpStatusCode.MethodNotAllowed -> ErrorDetail("method_not_allowed", "This path doesn't take ${call.request.httpMethod.value}")
+            else -> return@on
+        }
+        transformBodyTo(TextContent(ApiJson.encodeToString(ErrorBody.serializer(), ErrorBody(error)), ContentType.Application.Json, status))
     }
 }
 

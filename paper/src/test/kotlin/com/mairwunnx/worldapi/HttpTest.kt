@@ -16,6 +16,7 @@ import com.mairwunnx.worldapi.store.Audit
 import com.mairwunnx.worldapi.ws.WebSocketHub
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.patch
@@ -144,6 +145,9 @@ class HttpTest {
         assertEquals(HttpStatusCode.NotFound, missing.status)
         assertEquals("""{"error":{"code":"thing_not_found","message":"No thing here"}}""", missing.bodyAsText())
         assertEquals("not_found", code(client.get("/api/v1/nowhere") { bearerAuth(read) }.bodyAsText()))
+        val wrongMethod = client.delete("/api/v1/missing") { bearerAuth(read) }
+        assertEquals(HttpStatusCode.MethodNotAllowed, wrongMethod.status)
+        assertEquals("method_not_allowed", code(wrongMethod.bodyAsText()))
         val broken = client.get("/api/v1/broken") { bearerAuth(read) }
         assertEquals(HttpStatusCode.InternalServerError, broken.status)
         assertEquals("internal_error", code(broken.bodyAsText()))
