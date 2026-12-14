@@ -291,27 +291,199 @@ class ServerFiles(
 
     // ---- Listing ----
 
-    class Entry(val name: String, val path: String, val directory: Boolean, val size: Long?, val modified: String, val readable: Boolean, val writable: Boolean, val readOnlyReason: String?)
+    /**
+     * What a folder too big to open holds, walked within a time limit: the files, the folders, their size,
+     * and the most common extensions. With [sizeAtLeast] the walk ran out of time, so every number is a lower bound.
+     */
+    class Summary(val files: Int, val folders: Int, val size: Long, val sizeAtLeast: Boolean, val extensions: List<Pair<String, Int>>)
 
-    fun list(folder: Path, max: Int): Pair<List<Entry>, Boolean> {
+    class Entry(
+        val name: String, val path: String, val directory: Boolean, val size: Long?, val modified: String,
+        val readable: Boolean, val writable: Boolean, val readOnlyReason: String?,
+        val depth: Int = 1, val collapsed: Summary? = null,
+    )
+
+    class Listing(val entries: List<Entry>, val nextCursor: String?)
+
+    fun list(folder: Path, max: Int): Pair<List<Entry>, Boolean> = tree(folder, limit = max).let { it.entries to (it.nextCursor != null) }
+
+    /**
+     * Lists [folder] and, down to [depth] levels, what's inside, in the order of a walk: each folder, then what it holds,
+     * folders before files, by name. A folder below [folder] with more than [collapseAt] entries stays closed and
+     * comes with a [Summary] instead. With [pattern], a glob relative to [folder], only matching files show, and only the
+     * folders that lead to them. [enter] tells, by the path relative to the server folder, whether the client may see
+     * inside a folder (logs/ needs logs:read). Pages hold [limit] entries; [cursor] continues after the previous page's
+     * `nextCursor`, so a page never repeats or skips an entry that stays put.
+     */
+    fun tree(
+        folder: Path, depth: Int = 1, pattern: Glob? = null, collapseAt: Int = 50, limit: Int = 200, cursor: String? = null,
+        summaryNanos: Long = SUMMARY_NANOS, enter: (String) -> Boolean = { true },
+    ): Listing {
         if (!folder.isDirectory()) notFound("folder_not_found", "No folder ${relative(folder)}")
+        val after = cursor?.let(::decodeCursor)
+        val out = ArrayList<Entry>()
+        var last: List<Key>? = null
+        var next: String? = null
+        val summaries = System.nanoTime() + summaryNanos
+        /** Folders a pattern keeps only once something inside matches, from the outermost. */
+        val pending = ArrayList<Pair<Entry, List<Key>>>()
+
+        fun add(entry: Entry, key: List<Key>) {
+            if (after != null && compare(key, after) <= 0) return
+            if (out.size == limit) {
+                next = encodeCursor(last!!)
+                throw Full
+            }
+            out += entry
+            last = key
+        }
+
+        fun show(entry: Entry, key: List<Key>) {
+            pending.forEach { (folder, folderKey) -> add(folder, folderKey) }
+            pending.clear()
+            add(entry, key)
+        }
+
+        fun matches(path: Path) = pattern == null || pattern.matches(folder.relativize(path).toString().replace('\\', '/'))
+
+        fun walk(dir: Path, parent: List<Key>, level: Int) {
+            for (child in children(dir)) {
+                val key = parent + Key(child.directory, child.path.name)
+                // A subtree wholly before the cursor was on an earlier page.
+                if (after != null && compare(key, after) < 0 && !prefix(key, after)) continue
+                if (!child.directory) {
+                    if (matches(child.path)) show(entry(child.path, false, level), key)
+                    continue
+                }
+                if (level >= depth || !enter(relative(child.path))) {
+                    if (matches(child.path)) show(entry(child.path, true, level), key)
+                    continue
+                }
+                val inside = children(child.path)
+                if (inside.size > collapseAt) {
+                    val summary = summarize(child.path, inside, enter, pattern != null, ::matches, summaries)
+                    if (pattern == null || summary.files > 0 || summary.sizeAtLeast || matches(child.path)) show(entry(child.path, true, level, summary), key)
+                    continue
+                }
+                if (pattern == null) show(entry(child.path, true, level), key) else pending += entry(child.path, true, level) to key
+                walk(child.path, key, level + 1)
+                pending.removeAll { it.second == key }
+            }
+        }
+
+        try {
+            walk(folder, emptyList(), 1)
+        } catch (_: Full) {
+        }
+        return Listing(out, next)
+    }
+
+    private class Child(val path: Path, val directory: Boolean)
+
+    /** A folder's entries a client may see, folders first, by name; links out of the server folder or into what's denied don't count. */
+    private fun children(dir: Path): List<Child> {
         val all = try {
-            Files.list(folder).use { it.toList() }
+            Files.list(dir).use { it.toList() }
         } catch (_: NoSuchFileException) {
             emptyList()
+        } catch (_: java.nio.file.AccessDeniedException) {
+            emptyList()
         }
-        val visible = all.filterNot(::denied).sortedWith(compareBy<Path>({ !it.isDirectory() }, { it.name.lowercase() }))
-        return visible.take(max).map {
-            val directory = it.isDirectory()
-            Entry(
-                it.name, relative(it), directory,
-                if (directory) null else runCatching { it.fileSize() }.getOrNull(),
-                runCatching { it.getLastModifiedTime().toInstant().toString() }.getOrDefault(""),
-                directory || allows(it, Access.READ), !directory && allows(it, Access.WRITE),
-                if (directory) null else readOnlyReason(it),
-            )
-        } to (visible.size > max)
+        return all.filter { !denied(it) && linkStaysInside(it) }
+            .map { Child(it, it.isDirectory()) }
+            .sortedWith(compareBy<Child>({ !it.directory }, { it.path.name.lowercase() }, { it.path.name }))
     }
+
+    private fun linkStaysInside(path: Path): Boolean {
+        if (!Files.isSymbolicLink(path)) return true
+        val real = runCatching { path.toRealPath() }.getOrNull() ?: return false
+        return real.startsWith(realRoot) && !denied(root.resolve(realRoot.relativize(real).toString()))
+    }
+
+    private fun entry(path: Path, directory: Boolean, depth: Int, summary: Summary? = null) = Entry(
+        path.name, relative(path), directory,
+        if (directory) null else runCatching { path.fileSize() }.getOrNull(),
+        runCatching { path.getLastModifiedTime().toInstant().toString() }.getOrDefault(""),
+        directory || allows(path, Access.READ), !directory && allows(path, Access.WRITE),
+        if (directory) null else readOnlyReason(path),
+        depth, summary,
+    )
+
+    /**
+     * Walks a folder too big to open until [deadline], or for [SUMMARY_EACH_NANOS] at most, leaving out what the client
+     * can't see. With a pattern it counts matching files and the folders holding them. Out of time, it counts what it reached,
+     * and at least the folder's own [inside].
+     */
+    private fun summarize(dir: Path, inside: List<Child>, enter: (String) -> Boolean, patterned: Boolean, matches: (Path) -> Boolean, deadline: Long): Summary {
+        val stop = minOf(deadline, System.nanoTime() + SUMMARY_EACH_NANOS)
+        var files = 0
+        var size = 0L
+        val folders = HashSet<Path>()
+        val extensions = HashMap<String, Int>()
+        var complete = true
+        fun count(file: Path, bytes: Long) {
+            if (!matches(file)) return
+            files++
+            size += bytes
+            file.name.substringAfterLast('.', "").lowercase().takeIf { it.isNotEmpty() && '.' in file.name.drop(1) }?.let { extensions.merge(it, 1, Int::plus) }
+            // With a pattern, a folder counts once something in it matches, as the listing would show it.
+            if (patterned) generateSequence(file.parent) { it.parent }.takeWhile { it != dir && it.startsWith(dir) }.forEach { folders.add(it) }
+        }
+        if (System.nanoTime() >= stop) {
+            complete = false
+            inside.filterNot { it.directory }.forEach { count(it.path, runCatching { it.path.fileSize() }.getOrDefault(0L)) }
+            if (inside.any { it.directory }) inside.filter { it.directory }.forEach { folders.add(it.path) }
+        } else {
+            Files.walkFileTree(dir, object : java.nio.file.SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(path: Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (System.nanoTime() > stop) { complete = false; return java.nio.file.FileVisitResult.TERMINATE }
+                    if (path != dir && (denied(path) || !enter(relative(path)))) return java.nio.file.FileVisitResult.SKIP_SUBTREE
+                    if (path != dir && !patterned) folders.add(path)
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(path: Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (System.nanoTime() > stop) { complete = false; return java.nio.file.FileVisitResult.TERMINATE }
+                    if (!denied(path) && linkStaysInside(path)) count(path, attrs.size())
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(path: Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
+            })
+            if (!complete && files == 0) inside.filterNot { it.directory }.forEach { count(it.path, runCatching { it.path.fileSize() }.getOrDefault(0L)) }
+        }
+        if (!complete && folders.isEmpty() && inside.any { it.directory }) inside.filter { it.directory }.forEach { folders.add(it.path) }
+        val top = extensions.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(3).map { it.key to it.value }
+        return Summary(files, folders.size, size, !complete, top)
+    }
+
+    /** One step of the walk's order: folders before files, then the name in any case, then exactly. */
+    private data class Key(val directory: Boolean, val name: String)
+
+    private fun compare(a: Key, b: Key): Int = compareValuesBy(a, b, { !it.directory }, { it.name.lowercase() }, { it.name })
+
+    /** The walk's order: a folder comes before what it holds, and siblings in [compare]'s order. */
+    private fun compare(a: List<Key>, b: List<Key>): Int {
+        for (i in 0 until minOf(a.size, b.size)) compare(a[i], b[i]).let { if (it != 0) return it }
+        return a.size.compareTo(b.size)
+    }
+
+    private fun prefix(a: List<Key>, of: List<Key>) = a.size <= of.size && a.indices.all { a[it] == of[it] }
+
+    private fun encodeCursor(key: List<Key>): String {
+        val text = (if (key.last().directory) "d:" else "f:") + key.joinToString("/") { it.name }
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    /** The walk's position after an entry: its path below the listed folder, and whether it's a folder. */
+    private fun decodeCursor(cursor: String): List<Key> {
+        val text = runCatching { String(java.util.Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8) }.getOrNull()
+        if (text == null || text.length < 3 || text[1] != ':' || text[0] !in "df") badRequest("cursor isn't one this endpoint gave", "invalid_cursor")
+        return text.substring(2).split('/').let { parts -> parts.mapIndexed { i, name -> Key(i < parts.size - 1 || text[0] == 'd', name) } }
+    }
+
+    /** Stops the walk once a page is full. */
+    private object Full : RuntimeException(null, null, false, false)
 
     companion object {
         /** What `/server/configs` lists. */
@@ -322,6 +494,10 @@ class ServerFiles(
 
         /** Files the server writes by itself; ops, the whitelist, and bans instead go through [ServerLists]. */
         private val SERVER_OWNED = setOf("usercache.json", "version_history.json")
+
+        /** How long the summaries of one listing may walk, all together and each. */
+        private const val SUMMARY_NANOS = 5_000_000_000L
+        private const val SUMMARY_EACH_NANOS = 1_000_000_000L
 
         /** How long one grep may search a file. */
         private const val GREP_NANOS = 5_000_000_000L

@@ -8,9 +8,12 @@ import com.mairwunnx.worldapi.api.boolean
 import com.mairwunnx.worldapi.api.integer
 import com.mairwunnx.worldapi.api.string
 import com.mairwunnx.worldapi.files.ConfigValues
+import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
 import com.mairwunnx.worldapi.model.ConfigFiles
+import com.mairwunnx.worldapi.model.ExtensionCount
+import com.mairwunnx.worldapi.model.FolderSummary
 import com.mairwunnx.worldapi.model.FileContent
 import com.mairwunnx.worldapi.model.FileEdit
 import com.mairwunnx.worldapi.model.FileEntry
@@ -37,17 +40,38 @@ private const val WRITES = "Needs files:write, which no group but owner has unle
 val fileRoutes = endpoints("Files", Scope.FILES_READ) {
     get(
         "/files", "List a folder of the server",
-        description = "$ACCESS Up to 1000 entries, folders first. `readable` and `writable` say what /files/read and the write endpoints accept, permissions aside.",
+        description = "$ACCESS Entries come in the order of a walk: a folder, then what it holds, folders before files, by name. " +
+            "`depth` (1–5) opens subfolders that many levels down, and each entry says its `depth`. A subfolder with more than `collapseAt` entries stays closed " +
+            "and comes with `collapsed`: its files, folders, size, and most common extensions, counted within a time limit (`sizeAtLeast` when it ran out). " +
+            "`pattern` keeps the files matching a glob relative to `path` (`*.yml`, `**/config.yml`, `{a,b}`, `?`, `[abc]`, any letter case) and the folders leading to them. " +
+            "Pages hold `limit` entries (200 by default, at most 1000), and `nextCursor` reads on. " +
+            "`readable` and `writable` say what /files/read and the write endpoints accept, permissions aside. Folders under logs/ open only with logs:read, the rest with files:read.",
         scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
-        query = listOf(string("path", "The folder; the server folder itself when absent")),
+        query = listOf(
+            string("path", "The folder; the server folder itself when absent"),
+            integer("depth", "Levels to open, 1–5; 1 lists the folder alone"),
+            string("pattern", "Only files matching this glob, relative to path, and the folders leading to them"),
+            integer("collapseAt", "A subfolder with more entries than this stays closed with a summary; 50 by default"),
+            integer("limit", "Entries per page, 1–1000; 200 by default"),
+            string("cursor", "The `nextCursor` from the previous page"),
+        ),
     ) {
         val path = query("path") ?: ""
         val files = api.files
         requireAccess(files, path)
+        val depth = int("depth") ?: 1
+        if (depth !in 1..5) badRequest("depth must be between 1 and 5")
+        val collapseAt = int("collapseAt") ?: 50
+        if (collapseAt !in 1..1_000) badRequest("collapseAt must be between 1 and 1000")
+        val limit = int("limit") ?: 200
+        if (limit !in 1..1_000) badRequest("limit must be between 1 and 1000")
+        val pattern = query("pattern")?.takeIf { it.isNotBlank() }?.let { runCatching { Glob(it) }.getOrElse { error -> badRequest("pattern isn't a valid glob: ${error.message}") } }
         val folder = files.resolve(path, Access.READ)
+        val logs = principal.has(Scope.LOGS_READ)
+        val rest = principal.has(Scope.FILES_READ)
         withContext(Dispatchers.IO) {
-            val (entries, truncated) = files.list(folder, 1_000)
-            FileList(files.relative(folder), entries.map { FileEntry(it.name, it.path, it.directory, it.size, it.modified, it.readable, it.writable, it.readOnlyReason) }, truncated)
+            val listing = files.tree(folder, depth, pattern, collapseAt, limit, query("cursor")) { if (underLogs(it)) logs else rest }
+            FileList(files.relative(folder), listing.entries.map(::fileEntry), listing.nextCursor != null, listing.nextCursor)
         }
     }
 
@@ -169,6 +193,11 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         }
     }
 }
+
+private fun fileEntry(it: ServerFiles.Entry) = FileEntry(
+    it.name, it.path, it.directory, it.size, it.modified, it.readable, it.writable, it.readOnlyReason, it.depth,
+    it.collapsed?.let { s -> FolderSummary(s.files, s.folders, s.size, s.sizeAtLeast, s.extensions.map { (extension, count) -> ExtensionCount(extension, count) }) },
+)
 
 /** Logs need logs:read and the rest files:read; listing the server folder itself needs either. */
 private fun ApiCall<*>.requireAccess(files: ServerFiles, path: String) {

@@ -140,4 +140,34 @@ class FileRoutesTest {
         assertEquals(HttpStatusCode.Forbidden, write(owner, "logs/new.txt", "bye").status)
         assertEquals("hello", fake.root.resolve("logs/latest.log").readText())
     }
+
+    private suspend fun ApplicationTestBuilder.list(token: String, vararg query: Pair<String, Any>) = client.get("/api/v1/files") {
+        bearerAuth(token)
+        query.forEach { (key, value) -> parameter(key, value) }
+    }
+
+    @Test
+    fun `a tree lists in pages and opens logs only with logs read`() = test { fake ->
+        for (path in listOf("logs/latest.log", "plugins/TAB/config.yml", "plugins/TAB/groups.yml", "plugins/Private/key.yml", "server.properties")) {
+            fake.root.resolve(path).parent.createDirectories()
+            fake.root.resolve(path).writeText("x")
+        }
+        val whole = json(list(reader, "depth" to 3).bodyAsText())
+        val paths = whole["entries"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
+        assertEquals(listOf("logs", "plugins", "plugins/TAB", "plugins/TAB/config.yml", "plugins/TAB/groups.yml", "server.properties"), paths)
+        assertEquals("2", whole["entries"]!!.jsonArray[2].jsonObject["depth"]!!.jsonPrimitive.content)
+        assertTrue(json(list(owner, "depth" to 2).bodyAsText())["entries"]!!.jsonArray.any { it.jsonObject["path"]!!.jsonPrimitive.content == "logs/latest.log" })
+        val seen = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val page = json(list(reader, "depth" to 3, "limit" to 2, *listOfNotNull(cursor?.let { "cursor" to it }).toTypedArray()).bodyAsText())
+            seen += page["entries"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
+            cursor = page["nextCursor"]?.jsonPrimitive?.content
+            assertEquals(cursor != null, page["truncated"]!!.jsonPrimitive.content.toBoolean())
+        } while (cursor != null)
+        assertEquals(paths, seen)
+        val yml = json(list(reader, "depth" to 5, "pattern" to "*.{yml,log}").bodyAsText())["entries"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
+        assertEquals(listOf("plugins", "plugins/TAB", "plugins/TAB/config.yml", "plugins/TAB/groups.yml"), yml)
+        for (bad in listOf("depth" to 6, "limit" to 0, "collapseAt" to 0, "cursor" to "%%%")) assertEquals(HttpStatusCode.BadRequest, list(reader, bad).status, bad.first)
+    }
 }

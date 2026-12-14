@@ -8,8 +8,10 @@ data class FileList(
     /** The folder, relative to the server folder; empty for the server folder itself. */
     val path: String,
     val entries: List<FileEntry>,
-    /** More entries than one answer holds; list a subfolder instead. */
+    /** More entries than this page holds; `nextCursor` reads on. */
     val truncated: Boolean,
+    /** The `cursor` for the next page, absent on the last one. */
+    val nextCursor: String? = null,
 )
 
 @Serializable
@@ -25,7 +27,29 @@ data class FileEntry(
     val writable: Boolean,
     /** Why it can't be written, when it can't. */
     val readOnlyReason: String? = null,
+    /** How deep below the listed folder it lies: 1 for what the folder itself holds. */
+    val depth: Int = 1,
+    /** A folder too big to open within the tree: what it holds instead of its entries. */
+    val collapsed: FolderSummary? = null,
 )
+
+/** What a folder holds, counted without listing it. */
+@Serializable
+data class FolderSummary(
+    /** Files inside, at any depth; with `pattern`, the matching ones. */
+    val files: Int,
+    /** Folders inside, at any depth; with `pattern`, the ones holding a match. */
+    val folders: Int,
+    /** The files' size in bytes. */
+    val size: Long,
+    /** Counting ran out of time: every number here is a lower bound. */
+    val sizeAtLeast: Boolean,
+    /** The three most common extensions, without the dot, most files first. */
+    val extensions: List<ExtensionCount>,
+)
+
+@Serializable
+data class ExtensionCount(val extension: String, val files: Int)
 
 @Serializable
 data class FileContent(

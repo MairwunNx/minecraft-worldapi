@@ -23,7 +23,7 @@ const ancestors = (path: string) => path.split("/").slice(0, -1).map((_, index, 
 
 const folderQuery = (path: string) => ({
   queryKey: ["files", "list", path],
-  queryFn: () => data(client.GET("/files", { params: { query: { path: path || undefined } } })),
+  queryFn: () => data(client.GET("/files", { params: { query: { path: path || undefined, limit: 1000 } } })),
   staleTime: 10_000,
 });
 

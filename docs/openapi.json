@@ -1589,7 +1589,7 @@
             "get": {
                 "operationId": "getFiles",
                 "summary": "List a folder of the server",
-                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Up to 1000 entries, folders first. `readable` and `writable` say what /files/read and the write endpoints accept, permissions aside.\n\nPermission: `files:read` or `logs:read`.",
+                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Entries come in the order of a walk: a folder, then what it holds, folders before files, by name. `depth` (1–5) opens subfolders that many levels down, and each entry says its `depth`. A subfolder with more than `collapseAt` entries stays closed and comes with `collapsed`: its files, folders, size, and most common extensions, counted within a time limit (`sizeAtLeast` when it ran out). `pattern` keeps the files matching a glob relative to `path` (`*.yml`, `**/config.yml`, `{a,b}`, `?`, `[abc]`, any letter case) and the folders leading to them. Pages hold `limit` entries (200 by default, at most 1000), and `nextCursor` reads on. `readable` and `writable` say what /files/read and the write endpoints accept, permissions aside. Folders under logs/ open only with logs:read, the rest with files:read.\n\nPermission: `files:read` or `logs:read`.",
                 "tags": [
                     "Files"
                 ],
@@ -1611,6 +1611,51 @@
                         "in": "query",
                         "required": false,
                         "description": "The folder; the server folder itself when absent",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "depth",
+                        "in": "query",
+                        "required": false,
+                        "description": "Levels to open, 1–5; 1 lists the folder alone",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "pattern",
+                        "in": "query",
+                        "required": false,
+                        "description": "Only files matching this glob, relative to path, and the folders leading to them",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "collapseAt",
+                        "in": "query",
+                        "required": false,
+                        "description": "A subfolder with more entries than this stays closed with a summary; 50 by default",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "description": "Entries per page, 1–1000; 200 by default",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "description": "The `nextCursor` from the previous page",
                         "schema": {
                             "type": "string"
                         }
@@ -16095,6 +16140,23 @@
                 ],
                 "additionalProperties": false
             },
+            "ExtensionCount": {
+                "type": "object",
+                "properties": {
+                    "extension": {
+                        "type": "string"
+                    },
+                    "files": {
+                        "type": "integer",
+                        "format": "int32"
+                    }
+                },
+                "required": [
+                    "extension",
+                    "files"
+                ],
+                "additionalProperties": false
+            },
             "ExtensionInfo": {
                 "type": "object",
                 "properties": {
@@ -16373,6 +16435,20 @@
                             "string",
                             "null"
                         ]
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "collapsed": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/FolderSummary"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
                     }
                 },
                 "required": [
@@ -16399,6 +16475,12 @@
                     },
                     "truncated": {
                         "type": "boolean"
+                    },
+                    "nextCursor": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     }
                 },
                 "required": [
@@ -16612,6 +16694,40 @@
                         }
                     }
                 },
+                "additionalProperties": false
+            },
+            "FolderSummary": {
+                "type": "object",
+                "properties": {
+                    "files": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "folders": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "size": {
+                        "type": "integer",
+                        "format": "int64"
+                    },
+                    "sizeAtLeast": {
+                        "type": "boolean"
+                    },
+                    "extensions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ExtensionCount"
+                        }
+                    }
+                },
+                "required": [
+                    "files",
+                    "folders",
+                    "size",
+                    "sizeAtLeast",
+                    "extensions"
+                ],
                 "additionalProperties": false
             },
             "Found": {

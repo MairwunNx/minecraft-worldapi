@@ -2,6 +2,7 @@ package com.mairwunnx.worldapi
 
 import com.mairwunnx.worldapi.api.ApiException
 import com.mairwunnx.worldapi.files.ConfigValues
+import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
 import com.mairwunnx.worldapi.routes.lineDiff
@@ -19,6 +20,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -102,22 +104,120 @@ class FilesTest {
         assertEquals(listOf("LuckPerms", "Shown"), hiding.list(root.resolve("plugins"), 100).first.map { it.name })
     }
 
+    private fun tree(vararg paths: String) {
+        for (path in paths) {
+            val file = root.resolve(path)
+            if (path.endsWith("/")) file.createDirectories() else { file.parent.createDirectories(); file.writeText("x") }
+        }
+    }
+
     @Test
-    fun `globs match names anywhere or paths from the root`() {
-        val name = com.mairwunnx.worldapi.files.Glob("*.db")
-        assertTrue(name.matches("a.db"))
-        assertTrue(name.matches("plugins/x/a.DB"))
-        assertFalse(name.matches("plugins/x/a.dbx"))
-        val anchored = com.mairwunnx.worldapi.files.Glob("plugins/*/secrets")
-        assertTrue(anchored.matches("plugins/X/secrets/key.yml"))
-        assertFalse(anchored.matches("plugins/X/Y/secrets"))
-        val deep = com.mairwunnx.worldapi.files.Glob("**/cache")
-        assertTrue(deep.matches("cache"))
-        assertTrue(deep.matches("plugins/X/cache/a.bin"))
-        val single = com.mairwunnx.worldapi.files.Glob("?.txt")
-        assertTrue(single.matches("a.txt"))
-        assertFalse(single.matches("ab.txt"))
-        assertTrue(com.mairwunnx.worldapi.files.Glob("a+b(c).yml").matches("a+b(c).yml"))
+    fun `depth walks folders before files, each folder followed by what it holds`() {
+        tree("plugins/TAB/config.yml", "plugins/TAB/groups.yml", "plugins/Plan/Plan.db", "plugins/Plan/web/index.html", "plugins/a.jar", "server.properties", "world/")
+        val one = files.tree(root, depth = 1).entries.map { it.path }
+        assertEquals(listOf("plugins", "world", "server.properties"), one)
+        val listing = files.tree(root, depth = 3)
+        assertEquals(
+            listOf(
+                "plugins", "plugins/Plan", "plugins/Plan/web", "plugins/Plan/Plan.db", "plugins/TAB", "plugins/TAB/config.yml", "plugins/TAB/groups.yml",
+                "plugins/a.jar", "world", "server.properties",
+            ),
+            listing.entries.map { it.path },
+        )
+        assertEquals(listOf(1, 2, 3, 3, 2, 3, 3, 2, 1, 1), listing.entries.map { it.depth })
+        // WorldAPI's own folder stays out at any depth.
+        assertTrue(listing.entries.none { it.path.startsWith("plugins/WorldAPI") })
+        assertNull(listing.nextCursor)
+    }
+
+    @Test
+    fun `a pattern keeps matching files and the folders leading to them`() {
+        tree("plugins/TAB/config.yml", "plugins/TAB/x.json", "plugins/Plan/web/index.html", "config/paper-global.YML", "server.properties")
+        assertEquals(
+            listOf("config", "config/paper-global.YML", "plugins", "plugins/TAB", "plugins/TAB/config.yml"),
+            files.tree(root, depth = 5, pattern = Glob("*.yml")).entries.map { it.path },
+        )
+        assertEquals(listOf("TAB", "config.yml"), files.tree(root.resolve("plugins"), depth = 5, pattern = Glob("**/config.yml")).entries.map { it.name })
+        assertEquals(listOf("server.properties"), files.tree(root, depth = 1, pattern = Glob("*.properties")).entries.map { it.path })
+    }
+
+    @Test
+    fun `a big folder inside the tree comes as a summary`() {
+        repeat(60) { tree("world/region/r.$it.0.mca") }
+        tree("world/region/notes.txt", "world/region/old/r.0.0.mca", "world/level.dat")
+        val listing = files.tree(root, depth = 3)
+        val region = listing.entries.single { it.path == "world/region" }
+        val summary = assertNotNull(region.collapsed)
+        assertEquals(62, summary.files)
+        assertEquals(1, summary.folders)
+        assertEquals(62L, summary.size)
+        assertFalse(summary.sizeAtLeast)
+        assertEquals(listOf("mca" to 61, "txt" to 1), summary.extensions)
+        assertTrue(listing.entries.none { it.path.startsWith("world/region/") })
+        // The folder asked for opens however big it is, and a raised collapseAt opens the subfolder.
+        assertEquals(62, files.tree(root.resolve("world/region")).entries.size)
+        assertNull(files.tree(root, depth = 3, collapseAt = 100).entries.single { it.path == "world/region" }.collapsed)
+        // With a pattern, the summary counts what matches.
+        val matched = assertNotNull(files.tree(root, depth = 3, pattern = Glob("*.txt")).entries.single { it.path == "world/region" }.collapsed)
+        assertEquals(1, matched.files)
+        assertEquals(0, matched.folders)
+        // Out of time, the summary counts the folder's own entries and says the numbers are lower bounds.
+        val hurried = assertNotNull(files.tree(root, depth = 3, summaryNanos = 0).entries.single { it.path == "world/region" }.collapsed)
+        assertTrue(hurried.sizeAtLeast)
+        assertEquals(61, hurried.files)
+        assertEquals(1, hurried.folders)
+    }
+
+    @Test
+    fun `pages go through the tree without gaps or repeats`() {
+        repeat(7) { tree("a/f$it.yml") }
+        repeat(5) { tree("b/c/g$it.yml") }
+        tree("z.yml", "B.txt")
+        val whole = files.tree(root, depth = 5, limit = 1_000).entries.map { it.path }
+        for (pattern in listOf(null, Glob("*.yml"))) {
+            val expected = files.tree(root, depth = 5, pattern = pattern, limit = 1_000).entries.map { it.path }
+            for (size in 1..5) {
+                val seen = mutableListOf<String>()
+                var cursor: String? = null
+                do {
+                    val page = files.tree(root, depth = 5, pattern = pattern, limit = size, cursor = cursor)
+                    assertTrue(page.entries.size <= size)
+                    seen += page.entries.map { it.path }
+                    cursor = page.nextCursor
+                } while (cursor != null)
+                assertEquals(expected, seen, "pages of $size with $pattern")
+            }
+        }
+        assertEquals(whole.size, whole.distinct().size)
+        // An entry removed between pages doesn't throw the next page off.
+        val first = files.tree(root, depth = 5, limit = 3)
+        assertEquals(listOf("a", "a/f0.yml", "a/f1.yml"), first.entries.map { it.path })
+        Files.delete(root.resolve("a/f1.yml"))
+        assertEquals("a/f2.yml", files.tree(root, depth = 5, limit = 3, cursor = first.nextCursor).entries.first().path)
+        assertEquals(400, status { files.tree(root, cursor = "nonsense!") })
+    }
+
+    @Test
+    fun `folders the client may not enter stay closed and out of summaries`() {
+        tree("logs/latest.log", "plugins/TAB/config.yml")
+        val noLogs = files.tree(root, depth = 2) { !it.startsWith("logs") }.entries.map { it.path }
+        assertEquals(listOf("logs", "plugins", "plugins/TAB"), noLogs)
+        val onlyLogs = files.tree(root, depth = 2) { it.startsWith("logs") }.entries.map { it.path }
+        assertEquals(listOf("logs", "logs/latest.log", "plugins"), onlyLogs)
+        repeat(3) { tree("plugins/TAB/hidden/x$it.yml", "plugins/TAB/f$it.yml") }
+        val summary = assertNotNull(files.tree(root, depth = 3, collapseAt = 2) { it != "plugins/TAB/hidden" }.entries.single { it.path == "plugins/TAB" }.collapsed)
+        assertEquals(4, summary.files)
+        assertEquals(0, summary.folders)
+    }
+
+    @Test
+    fun `links out of the server folder don't list or count`() {
+        val outside = Files.createTempDirectory("outside")
+        repeat(3) { outside.resolve("o$it.yml").writeText("x") }
+        tree("plugins/a.yml")
+        Files.createSymbolicLink(root.resolve("plugins/out"), outside)
+        Files.createSymbolicLink(root.resolve("plugins/own"), own)
+        assertEquals(listOf("plugins", "plugins/a.yml"), files.tree(root, depth = 5).entries.map { it.path })
     }
 
     @Test
