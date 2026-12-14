@@ -153,6 +153,8 @@ data class StartupReport(
     val sources: List<StartupSource>,
     /** False when logs/latest.log couldn't be read, so sources is empty. */
     val logRead: Boolean,
+    /** The run before this one, as it loaded, to compare after a restart; absent on the first run. It never has a previous one itself. */
+    val previous: StartupReport? = null,
 )
 
 @Serializable

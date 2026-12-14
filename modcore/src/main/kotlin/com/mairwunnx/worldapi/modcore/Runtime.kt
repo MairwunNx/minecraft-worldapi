@@ -338,7 +338,7 @@ class Runtime private constructor(
             val api = ModApi(
                 server, loader, main, history, bus, ModStatistics(server, main), Experience(store), tokens, config, vanished,
                 Extensions(bus, main, logger), Tamed(store), AdminAccounts(store), Icons(folder.resolve("cache"), { server.serverVersion }, logger), files, TickRate(),
-                Webhooks(config::get, loader.version, logger, WebhookStore(store).apply { load() }),
+                Webhooks(config::get, loader.version, logger, WebhookStore(store).apply { load() }), data,
             )
             val hub = WebSocketHub(config::get, { token -> runtime.http?.authenticate(token) }, ModSnapshots(api))
             bus.subscribe(hub)

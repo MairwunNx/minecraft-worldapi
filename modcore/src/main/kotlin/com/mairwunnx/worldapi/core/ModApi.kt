@@ -57,6 +57,8 @@ class ModApi(
     /** Ticks per second, measured here: the game keeps no averages of its own. */
     val ticks: TickRate,
     webhooks: com.mairwunnx.worldapi.webhooks.Webhooks,
+    /** The world's `worldapi` folder: its database, tokens, and last startup report travel with the save. */
+    override val dataFolder: Path,
 ) : WorldApi(main, history, bus, tokens, configRef, loader.version, vanished, extensions, tamed, experience, accounts, icons, files, webhooks) {
     val commands = ModCommands(server, loader)
 

@@ -14,6 +14,7 @@ import com.mairwunnx.worldapi.files.Fetcher
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.model.ApplyChange
 import com.mairwunnx.worldapi.model.LogLine
+import com.mairwunnx.worldapi.model.StartupReport
 import com.mairwunnx.worldapi.script.Scripts
 import com.mairwunnx.worldapi.stats.Experience
 import com.mairwunnx.worldapi.stats.StatsSource
@@ -23,9 +24,11 @@ import com.mairwunnx.worldapi.tokens.TokenStore
 import com.mairwunnx.worldapi.webhooks.Addresses
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.serialization.json.JsonObject
+import kotlin.math.round
 
 /**
  * The services every handler and listener shares, on any platform; each platform's subclass adds its game. The config
@@ -63,8 +66,41 @@ abstract class WorldApi(
     /** The log the server writes from its start, which GET /server/startup reads. */
     open val latestLog: Path get() = files.root.resolve("logs").resolve("latest.log")
 
-    /** The server loaded: `running` from now on, with the log's length kept for the startup report. */
-    fun ready(): Boolean = boot.ready { Files.size(latestLog) }
+    /** Where WorldAPI keeps its own data: its database, tokens, and the last startup report. */
+    abstract val dataFolder: Path
+
+    /** The last run's startup report, read before this run's replaces it. */
+    val startups by lazy { Startups(dataFolder.resolve(Startups.FILE)) }
+
+    /**
+     * The server loaded: `running` from now on, with the log's length kept for the startup report, which is saved for
+     * the next run off the calling thread.
+     */
+    fun ready(): Boolean {
+        if (!boot.ready { Files.size(latestLog) }) return false
+        Thread.ofVirtual().name("WorldAPI startup report").start {
+            runCatching { startups.save(startupReport()) }
+        }
+        return true
+    }
+
+    /** How this run loaded, every line included; GET /server/startup trims it for the caller. Reads a file: not on the server thread. */
+    fun startupReport(): StartupReport {
+        val report = StartupLog.read(latestLog, boot.logMark, integrated, console::clean)
+        val ready = boot.readyAt
+        return StartupReport(
+            bootId = boot.id,
+            phase = boot.phase,
+            startedAt = boot.startedAt.toString(),
+            readyAt = ready?.toString(),
+            loadSeconds = ready?.let { round(Duration.between(boot.startedAt, it).toMillis() / 10.0) / 100 },
+            notEnabled = runCatching { notEnabled() }.getOrDefault(emptyList()),
+            errors = report.sources.sumOf { it.errors },
+            warnings = report.sources.sumOf { it.warnings },
+            sources = report.sources,
+            logRead = report.read,
+        )
+    }
 
     /** The server goes down: `stopping` from now on, and `server.status` says so once. */
     fun stopping() {

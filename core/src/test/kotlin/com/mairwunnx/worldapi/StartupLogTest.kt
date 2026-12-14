@@ -3,6 +3,10 @@ package com.mairwunnx.worldapi
 import com.mairwunnx.worldapi.core.Boot
 import com.mairwunnx.worldapi.core.ConsoleLog
 import com.mairwunnx.worldapi.core.StartupLog
+import com.mairwunnx.worldapi.core.Startups
+import com.mairwunnx.worldapi.model.StartupReport
+import com.mairwunnx.worldapi.model.StartupSource
+import com.mairwunnx.worldapi.model.StartupLine
 import com.mairwunnx.worldapi.model.Phase
 import java.nio.file.Files
 import kotlin.test.Test
@@ -87,6 +91,21 @@ class StartupLogTest {
         assertEquals(listOf("Early"), report.sources.map { it.source })
         assertFalse(StartupLog.read(file.resolveSibling("missing.log"), null, false, console::clean).read)
         Files.delete(file)
+    }
+
+    @Test
+    fun `the last run's report comes back as previous, once and without its own`() {
+        val folder = Files.createTempDirectory("startups")
+        val file = folder.resolve(Startups.FILE)
+        assertNull(Startups(file).previous)
+        val first = StartupReport("boot-1", Phase.RUNNING, "2026-12-14T19:00:00Z", "2026-12-14T19:00:05Z", 5.0, listOf("Broken"), 1, 0,
+            listOf(StartupSource("Plan", 1, 0, listOf(StartupLine("19:00:03", "Failed")), emptyList())), true, previous = null)
+        Startups(file).save(first.copy(previous = first))
+        val second = Startups(file)
+        assertEquals(first, second.previous)
+        Files.writeString(file, "not json")
+        assertNull(Startups(file).previous)
+        folder.toFile().deleteRecursively()
     }
 
     @Test
