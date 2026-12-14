@@ -25,7 +25,7 @@ object OnNeoForge : Loader {
 
     override val config: Path get() = FMLPaths.CONFIGDIR.get()
 
-    override val serverConfigs = listOf("config/neoforge-server.toml", "config/neoforge-common.toml")
+    override val serverConfigs = listOf("config/neoforge-synced.toml", "config/neoforge-local.toml")
 
     /** The game and the loader itself: the list shows mods a player installed. */
     private val BUILT_IN = setOf("minecraft", "neoforge")

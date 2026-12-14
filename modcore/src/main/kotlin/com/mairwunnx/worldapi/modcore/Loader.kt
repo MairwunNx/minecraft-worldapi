@@ -35,7 +35,7 @@ interface Loader {
     /** The game's `config/` folder; WorldAPI's shared files go to `config/worldapi/`. */
     val config: Path
 
-    /** The loader's own configs for the server, relative to its folder, such as NeoForge's `config/neoforge-server.toml`. */
+    /** The loader's own configs for the server, relative to its folder, such as NeoForge's `config/neoforge-synced.toml`. */
     val serverConfigs: List<String> get() = emptyList()
 
     /** The mods a player installed: not the game, Java, the loader, or the libraries mods carry inside them. */

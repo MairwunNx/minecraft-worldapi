@@ -1,9 +1,11 @@
 ---
 id: TASK-1.7
 title: 'Как применить изменение: поле apply в ответе записи'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-14T16:41:34Z'
+updated_date: '2026-12-14T17:59:59Z'
 labels:
   - files
   - server
