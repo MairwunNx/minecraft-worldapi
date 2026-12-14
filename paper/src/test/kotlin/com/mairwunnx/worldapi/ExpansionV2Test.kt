@@ -95,6 +95,11 @@ object Careless : Expansion("careless") {
     val wipe = action("wipe", "Wipes everything", { "wiped" })
 }
 
+/** An event whose data is a bare place: nothing names it, so visitors couldn't lose it, and WorldAPI refuses the expansion. */
+object Bare : Expansion("bare") {
+    val moved = event("moved", Place::class.java, "Something moved")
+}
+
 /** An expansion as a Java plugin writes it: a class with a constructor that takes nothing. */
 class Plain : Expansion("plain")
 
@@ -113,7 +118,7 @@ class ExpansionV2Test {
     fun close() {
         Registry.bind(null)
         Registry.registered().forEach { Registry.unregister(it.id()) }
-        listOf("hunting", "plain", "bosses", "careless").forEach(fake.api.extensions::unregister)
+        listOf("hunting", "plain", "bosses", "careless", "bare").forEach(fake.api.extensions::unregister)
         fake.close()
     }
 
@@ -177,6 +182,8 @@ class ExpansionV2Test {
         Bosses.register()
         Careless.register()
         assertNull(fake.api.extensions.namespace("careless"), "an action without a permission refuses the expansion")
+        Bare.register()
+        assertNull(fake.api.extensions.namespace("bare"), "an event of a bare place refuses the expansion")
         val hub = WebSocketHub(fake.ref::get, { null }) { _, _ -> emptyList() }
         application { HttpServer(fake.api, extensionRoutes, hub, Logger.getAnonymousLogger()).configure(this) }
         val spawn = """{"type":"zombie","level":40,"at":{"world":"world","x":1,"y":64,"z":2}}"""

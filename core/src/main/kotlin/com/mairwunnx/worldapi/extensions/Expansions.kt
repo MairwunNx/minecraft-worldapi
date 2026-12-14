@@ -96,6 +96,8 @@ class Expansions(
                 action.returns()?.let { if (action.returnsList()) Schemas.listOf(it) else Schemas.of(it) },
             ) { path, query, body, call -> handler.read(SecondRequest(params, path, query, call, players, body, rules).checked()) }
         }
+        // Visibility strips a place by its key, and a bare place has none.
+        expansion.events().firstOrNull { it.payload() == Place::class.java }?.let { throw IllegalArgumentException("the event ${it.name()} carries a bare place: put it in a record") }
         Topic.forget(id)
         val topics = expansion.events().map { event ->
             Topic.extension(id, event.name(), event.isRecorded, event.isPublic, event.description(), Schemas.of(event.payload()), Schemas.placeKeys(event.payload()))
