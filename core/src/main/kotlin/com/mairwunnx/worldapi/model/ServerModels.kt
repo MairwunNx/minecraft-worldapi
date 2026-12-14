@@ -1,5 +1,6 @@
 package com.mairwunnx.worldapi.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -148,9 +149,9 @@ data class PluginInfo(
 
 @Serializable
 enum class MessageKind {
-    @kotlinx.serialization.SerialName("chat") CHAT,
-    @kotlinx.serialization.SerialName("title") TITLE,
-    @kotlinx.serialization.SerialName("actionbar") ACTIONBAR,
+    @SerialName("chat") CHAT,
+    @SerialName("title") TITLE,
+    @SerialName("actionbar") ACTIONBAR,
 }
 
 @Serializable
