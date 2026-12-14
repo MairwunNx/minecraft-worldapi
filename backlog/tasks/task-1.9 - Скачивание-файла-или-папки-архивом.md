@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T16:41:34Z'
-updated_date: '2026-12-14T18:47:40Z'
+updated_date: '2026-12-14T18:53:18Z'
 labels:
   - files
 milestone: m-0
@@ -59,6 +59,8 @@ ordinal: 1900
 Решения: один path на обычный файл — файл как есть с Content-Length и X-SHA256 (hex, как sha256 в /files/read); хэш и длина из одного чтения, ответ отдаёт ровно эти байты. Папка, несколько path (до 50) — zip; name оставляет только подходящие файлы и убирает пустые папки. Сверх лимита или 200 000 файлов — 413 too_large до первого байта; нечего отдать — 404. Уже сжатое (mca, gz, jar, png и т. п.) идёт в zip без повторного сжатия. Ссылки на папки не обходятся, ссылки наружу и закрытое не попадают; имена в zip в UTF-8 с флагом EFS.
 Проверено: FilesTest и FileRoutesTest, ./gradlew build, paper_smoke, fabric_smoke, neoforge_smoke. На живых Paper, Fabric и NeoForge через curl: файл байт в байт (cmp) и X-SHA256 = shasum; zip папки проходит unzip -t и bsdtar, распакованное совпадает (diff -r), время изменения сохранено; токен с files:read получает корень без logs/ и папки WorldAPI, logs без logs:read — 403, папка WorldAPI — file_denied; несколько path с name без повторов; мир после POST /server/save — целый zip. Paper с лимитом 4 ГиБ: файл 2,4 ГиБ скачан с верным sha256, zip с ним проходит unzip -t; Fabric и NeoForge с лимитом 1 ГиБ: 413 too_large за ~60 мс, тело 129 байт.
 Windows: Проводник вживую не открывался. Формат стандартный (deflate, UTF-8 флаг, zip64 от Java), а bsdtar, который открыл архив, — это и tar.exe из Windows 10+. Старый unzip в macOS показывает кириллические имена кракозябрами (собран без Unicode), bsdtar и Archive Utility — верно.
+
+Решение владельца (2026-12-14): limits.maxDownloadBytes по умолчанию 2 ГиБ вместо 1 ГиБ — поток не держит файл в памяти, так что это безопасно.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

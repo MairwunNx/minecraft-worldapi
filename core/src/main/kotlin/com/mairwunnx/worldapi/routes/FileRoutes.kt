@@ -223,7 +223,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
             "and its SHA-256 in hex in `X-SHA256`, as /files/read gives it. A folder, or several `path`s, come as a zip (`application/zip`) that Windows Explorer, " +
             "macOS, and Linux (`unzip`, `bsdtar`) open without extra programs: entries keep their paths relative to the server folder and their modification times, " +
             "and what the client can't see stays out, logs/ among it without logs:read. `name` keeps the files matching a glob relative to each `path`, as in GET /files/search, " +
-            "and leaves empty folders out. WorldAPI counts the size before it sends a byte: over limits.maxDownloadBytes (1 GiB by default) or 200000 files, " +
+            "and leaves empty folders out. WorldAPI counts the size before it sends a byte: over limits.maxDownloadBytes (2 GiB by default) or 200000 files, " +
             "it answers 413 too_large with the size. A running server writes world files as it goes, so for a consistent copy of a world call POST /server/save first.",
         scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
         query = listOf(
