@@ -118,6 +118,8 @@ data class FileWrite(
     val content: String,
     /** The sha256 from /files/read; the write fails with 409 if the file changed since. Leave it out to create a file. */
     val expectedSha256: String? = null,
+    /** Check everything and answer with the diff, writing nothing. */
+    val dryRun: Boolean = false,
 )
 
 @Serializable
@@ -125,6 +127,8 @@ data class FileEdit(
     val path: String,
     val edits: List<TextEdit>,
     val expectedSha256: String? = null,
+    /** Check everything and answer with the diff, writing nothing. */
+    val dryRun: Boolean = false,
 )
 
 @Serializable
@@ -141,21 +145,33 @@ data class FileSet(
     /** Dotted paths to new values, such as `{"chunks.auto-save-interval": 6000}`; null removes the key. */
     val values: Map<String, JsonElement>,
     val expectedSha256: String? = null,
+    /** Check everything and answer with the diff, writing nothing. */
+    val dryRun: Boolean = false,
 )
 
 @Serializable
 data class FileWritten(
     val path: String,
+    /** Of the file as written, or with dryRun as it would be. */
     val sha256: String,
     val size: Long,
     val created: Boolean,
-    /** The previous version, under WorldAPI's backups folder; absent for a new file. */
+    /** The previous version, under WorldAPI's backups folder; absent for a new file and a dry run. */
     val backup: String? = null,
-    /** Lines added and removed, roughly, for a quick check. */
+    /** Lines added and removed, counted from the whole diff. */
     val added: Int,
     val removed: Int,
     /** When the change takes effect. */
     val note: String,
+    /**
+     * What changed, as `diff -u` prints it: `---` and `+++` lines, then hunks under `@@ -a,b +c,d @@` with 3 unchanged lines around
+     * each change. Empty when nothing changed.
+     */
+    val diff: String = "",
+    /** The diff was longer than 8 KiB and stops at a line; read the file to see the rest. */
+    val diffTruncated: Boolean = false,
+    /** Nothing was written: the answer shows what the write would do. */
+    val dryRun: Boolean = false,
 )
 
 @Serializable

@@ -10,6 +10,7 @@ import com.mairwunnx.worldapi.ws.WebSocketHub
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -202,5 +203,68 @@ class FileRoutesTest {
         assertEquals(listOf(1, 1), counted.map { it.jsonObject["matches"]!!.jsonPrimitive.content.toInt() })
         assertEquals(HttpStatusCode.BadRequest, search(owner, "grep" to "(", "regex" to "true").status)
         assertEquals(HttpStatusCode.BadRequest, search(owner, "grep" to "x", "context" to "6").status)
+    }
+
+    private suspend fun ApplicationTestBuilder.send(token: String, method: String, endpoint: String, body: String) = when (method) {
+        "PUT" -> client.put("/api/v1/files/$endpoint") { bearerAuth(token); contentType(ContentType.Application.Json); setBody(body) }
+        else -> client.post("/api/v1/files/$endpoint") { bearerAuth(token); contentType(ContentType.Application.Json); setBody(body) }
+    }
+
+    private fun sha256(text: String) = com.mairwunnx.worldapi.files.ServerFiles.sha256(text.toByteArray())
+
+    @Test
+    fun `a dry run checks everything, answers with the diff, and writes nothing`() = test { fake ->
+        val properties = fake.root.resolve("server.properties")
+        properties.writeText("motd=Old\npvp=true\n")
+        val sha = sha256("motd=Old\npvp=true\n")
+        val backups = fake.own.resolve("backups")
+        fun backupCount() = if (Files.isDirectory(backups)) Files.walk(backups).use { stream -> stream.filter(Files::isRegularFile).count() } else 0L
+
+        val dry = send(writer, "PUT", "write", """{"path":"server.properties","content":"motd=New\npvp=true\n","expectedSha256":"$sha","dryRun":true}""")
+        assertEquals(HttpStatusCode.OK, dry.status, dry.bodyAsText())
+        val answer = json(dry.bodyAsText())
+        assertEquals("true", answer["dryRun"]!!.jsonPrimitive.content)
+        assertEquals("--- a/server.properties\n+++ b/server.properties\n@@ -1,2 +1,2 @@\n-motd=Old\n+motd=New\n pvp=true\n", answer["diff"]!!.jsonPrimitive.content)
+        assertEquals(sha256("motd=New\npvp=true\n"), answer["sha256"]!!.jsonPrimitive.content)
+        assertEquals(1 to 1, answer["added"]!!.jsonPrimitive.content.toInt() to answer["removed"]!!.jsonPrimitive.content.toInt())
+        assertFalse("backup" in answer)
+
+        val edit = json(send(writer, "POST", "edit", """{"path":"server.properties","edits":[{"oldText":"pvp=true","newText":"pvp=false"}],"dryRun":true}""").bodyAsText())
+        assertContains(edit["diff"]!!.jsonPrimitive.content, "-pvp=true\n+pvp=false\n")
+        val set = json(send(writer, "POST", "set", """{"path":"server.properties","values":{"motd":"Set"},"dryRun":true}""").bodyAsText())
+        assertContains(set["diff"]!!.jsonPrimitive.content, "-motd=Old\n+motd=Set\n")
+        // An edit that doesn't match fails the same way a real one does.
+        assertEquals(HttpStatusCode.BadRequest, send(writer, "POST", "edit", """{"path":"server.properties","edits":[{"oldText":"nope","newText":"x"}],"dryRun":true}""").status)
+
+        val created = json(send(writer, "PUT", "write", """{"path":"new.txt","content":"hello\n","dryRun":true}""").bodyAsText())
+        assertEquals("true", created["created"]!!.jsonPrimitive.content)
+        assertEquals("--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hello\n", created["diff"]!!.jsonPrimitive.content)
+        assertFalse(Files.exists(fake.root.resolve("new.txt")))
+
+        // ops.json goes through the server, but a dry run applies nothing and still needs server:console.
+        fake.root.resolve("ops.json").writeText("[]")
+        assertEquals(HttpStatusCode.Forbidden, send(writer, "PUT", "write", """{"path":"ops.json","content":"[1]","dryRun":true}""").status)
+        val ops = json(send(owner, "PUT", "write", """{"path":"ops.json","content":"[\n]\n","dryRun":true}""").bodyAsText())
+        assertEquals("true", ops["dryRun"]!!.jsonPrimitive.content)
+        assertContains(ops["diff"]!!.jsonPrimitive.content, "+]\n")
+        assertEquals("[]", fake.root.resolve("ops.json").readText())
+
+        assertEquals("motd=Old\npvp=true\n", properties.readText())
+        assertEquals(0L, backupCount())
+
+        // A stale sha256 answers 409, as a real write does.
+        val stale = send(writer, "PUT", "write", """{"path":"server.properties","content":"x","expectedSha256":"0000000000000000000000000000000000000000000000000000000000000000","dryRun":true}""")
+        assertEquals(HttpStatusCode.Conflict, stale.status)
+        assertEquals("file_changed", code(stale.bodyAsText()))
+
+        val real = json(send(writer, "PUT", "write", """{"path":"server.properties","content":"motd=New\npvp=true\n","expectedSha256":"$sha"}""").bodyAsText())
+        assertEquals("false", real["dryRun"]?.jsonPrimitive?.content ?: "false")
+        assertContains(real["diff"]!!.jsonPrimitive.content, "-motd=Old\n+motd=New\n")
+        assertEquals("motd=New\npvp=true\n", properties.readText())
+        assertEquals(1L, backupCount())
+
+        // Successful dry runs leave no audit entry; the refused ones and the real write do.
+        val audit = fake.history.auditLog(null, 50, null).map { it.entry.status to it.entry.detail }.reversed()
+        assertEquals(listOf(400 to "dry run", 403 to "dry run of write", 409 to "dry run of write", 200 to "write: +1 -1 lines"), audit)
     }
 }

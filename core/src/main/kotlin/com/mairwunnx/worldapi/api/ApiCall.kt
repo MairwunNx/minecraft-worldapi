@@ -11,6 +11,9 @@ class ApiCall<out A : WorldApi>(val call: ApplicationCall, val endpoint: Endpoin
     var auditTarget: String? = null
     var auditDetail: String? = null
 
+    /** False once a write changed nothing on purpose, such as a dry run, so the audit log keeps only what happened. */
+    var audited = true
+
     val seesCoordinates get() = principal.has(Scope.PLAYERS_PRIVATE) || (principal.anonymous && config.privacy.anonymous.coordinates)
     val seesInventories get() = principal.has(Scope.PLAYERS_PRIVATE) || (principal.anonymous && config.privacy.anonymous.inventories)
     val seesAddresses get() = principal.has(Scope.PLAYERS_MODERATE) || (principal.anonymous && config.privacy.anonymous.addresses)

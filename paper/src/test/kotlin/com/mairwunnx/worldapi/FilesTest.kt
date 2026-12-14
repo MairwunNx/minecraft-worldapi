@@ -5,7 +5,6 @@ import com.mairwunnx.worldapi.files.ConfigValues
 import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
-import com.mairwunnx.worldapi.routes.lineDiff
 import com.mairwunnx.worldapi.routes.numbered
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -364,14 +363,6 @@ class FilesTest {
         val result = ConfigValues.set("settings.json", "{\"a\": {\"b\": 1}, \"c\": 2}", mapOf("a.b" to JsonPrimitive(5), "a.d" to JsonPrimitive("x"), "c" to JsonNull), com.mairwunnx.worldapi.files.BukkitYaml)
         assertEquals("{\n  \"a\": {\n    \"b\": 5,\n    \"d\": \"x\"\n  }\n}\n", result)
         assertEquals(400, status { ConfigValues.set("config.toml", "", mapOf("a" to JsonPrimitive(1)), com.mairwunnx.worldapi.files.BukkitYaml) })
-    }
-
-    @Test
-    fun `line diff counts added and removed lines`() {
-        assertEquals(1 to 1, lineDiff("a\nb\nc", "a\nB\nc"))
-        assertEquals(2 to 0, lineDiff("a", "a\nb\nc"))
-        assertEquals(1 to 0, lineDiff("", "a"))
-        assertEquals(0 to 1, lineDiff("a", ""))
     }
 
     // ---- Search ----

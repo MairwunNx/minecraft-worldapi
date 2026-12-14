@@ -11,6 +11,7 @@ import com.mairwunnx.worldapi.files.ConfigValues
 import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
+import com.mairwunnx.worldapi.files.TextDiff
 import com.mairwunnx.worldapi.model.ConfigFiles
 import com.mairwunnx.worldapi.model.ExtensionCount
 import com.mairwunnx.worldapi.model.FolderSummary
@@ -38,7 +39,9 @@ private const val ACCESS = "Paths are relative to the server folder, with forwar
 private const val WRITES = "Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) " +
     "need host:execute too. The previous version goes to WorldAPI's backups folder " +
     "(limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: " +
-    "it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile."
+    "it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile. " +
+    "The answer shows the change as a unified diff (`diff`, cut at 8 KiB). With `dryRun: true` WorldAPI checks everything a write checks, " +
+    "the permissions, expectedSha256, and the edits, and answers with the diff and the sha256 the file would have, but writes nothing, keeps no backup, and leaves no audit entry."
 
 val fileRoutes = endpoints("Files", Scope.FILES_READ) {
     get(
@@ -192,11 +195,12 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
     }
 
     put<FileWrite, FileWritten>("/files/write", "Create a file or replace it whole", Scope.FILES_WRITE, description = "$ACCESS $WRITES") { request ->
+        if (request.dryRun) auditDetail = "dry run"
         val files = api.files
         val file = requireWritable(files, request.path)
         withContext(Dispatchers.IO) {
             val before = if (file.isRegularFile()) files.text(file) else ""
-            save(files, file, before, request.content, request.expectedSha256, "write")
+            save(files, file, before, request.content, request.expectedSha256, "write", request.dryRun)
         }
     }
 
@@ -206,13 +210,14 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         description = "Each edit's oldText must appear exactly once (copy it from /files/read without the line numbers), unless replaceAll. " +
             "Edits apply in order, all or none. $ACCESS $WRITES",
     ) { request ->
+        if (request.dryRun) auditDetail = "dry run"
         val files = api.files
         val file = requireWritable(files, request.path)
         if (!file.isRegularFile()) badRequest("No file ${request.path}; create it with PUT /files/write", "file_not_found")
         withContext(Dispatchers.IO) {
             val before = files.text(file)
             val after = ConfigValues.edit(before, request.edits.map { ConfigValues.Edit(it.oldText, it.newText, it.replaceAll) })
-            save(files, file, before, after, request.expectedSha256, "edit ${request.edits.size}")
+            save(files, file, before, after, request.expectedSha256, "edit ${request.edits.size}", request.dryRun)
         }
     }
 
@@ -222,12 +227,13 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         description = "`{\"chunks.auto-save-interval\": 6000}` sets one key, creating the sections on the way; null removes a key. " +
             "YAML keeps its comments, though spacing and quotes may change; .properties changes only the lines it sets. $ACCESS $WRITES",
     ) { request ->
+        if (request.dryRun) auditDetail = "dry run"
         val files = api.files
         val file = requireWritable(files, request.path)
         withContext(Dispatchers.IO) {
             val before = if (file.isRegularFile()) files.text(file) else ""
             val after = ConfigValues.set(file.fileName.toString(), before, request.values, api.yaml)
-            save(files, file, before, after, request.expectedSha256, "set ${request.values.keys.joinToString()}")
+            save(files, file, before, after, request.expectedSha256, "set ${request.values.keys.joinToString()}", request.dryRun)
         }
     }
 
@@ -294,47 +300,55 @@ internal fun needsConsole(relative: String): Boolean = relative.lowercase() in C
 
 private val CONSOLE_FILES = setOf("ops.json", "permissions.yml")
 
-private suspend fun ApiCall<*>.save(files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String): FileWritten {
+private suspend fun ApiCall<*>.save(files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String, dryRun: Boolean): FileWritten {
     val relative = files.relative(file)
+    auditTarget = relative
+    if (dryRun) auditDetail = "dry run of $action"
     if (needsConsole(relative)) require(Scope.SERVER_CONSOLE)
-    if (relative in api.listFiles) return applyList(files, file, before, after, expected, action)
+    if (relative in api.listFiles) return applyList(files, file, before, after, expected, action, dryRun)
+    if (dryRun) {
+        val created = files.check(file, expected)
+        val bytes = after.toByteArray(Charsets.UTF_8)
+        val diff = TextDiff.unified(before, after, relative, created)
+        // A dry run changes nothing, so the audit log keeps it only when it was refused.
+        audited = false
+        return FileWritten(relative, ServerFiles.sha256(bytes), bytes.size.toLong(), created, null, diff.added, diff.removed,
+            "A dry run: nothing was written. Send the same request without dryRun to write it.", diff.text, diff.truncated, dryRun = true)
+    }
     val written = files.write(file, after, expected, config.limits.fileBackups)
-    val (added, removed) = lineDiff(before, after)
-    auditTarget = files.relative(file)
-    auditDetail = "$action: +$added -$removed lines"
-    return FileWritten(files.relative(file), written.sha256, written.size, written.created, written.backup, added, removed, api.configNote)
+    val diff = TextDiff.unified(before, after, relative, written.created)
+    auditDetail = "$action: +${diff.added} -${diff.removed} lines"
+    return FileWritten(relative, written.sha256, written.size, written.created, written.backup, diff.added, diff.removed, api.configNote, diff.text, diff.truncated)
 }
 
 /**
  * ops.json and the like: the server applies the new list itself and saves the file, so nothing it
- * holds in memory gets lost. The answer shows the file as the server wrote it.
+ * holds in memory gets lost. The answer shows the file as the server wrote it, or with [dryRun]
+ * the text the client sent, applied nowhere.
  */
-private suspend fun ApiCall<*>.applyList(files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String): FileWritten {
+private suspend fun ApiCall<*>.applyList(files: ServerFiles, file: Path, before: String, after: String, expected: String?, action: String, dryRun: Boolean): FileWritten {
+    val relative = files.relative(file)
     val current = files.sha256(file)
     if (expected != null && !expected.equals(current ?: "", ignoreCase = true)) {
-        com.mairwunnx.worldapi.api.conflict("file_changed", "${files.relative(file)} changed since you read it (sha256 ${current ?: "none"}); read it again")
+        com.mairwunnx.worldapi.api.conflict("file_changed", "$relative changed since you read it (sha256 ${current ?: "none"}); read it again")
+    }
+    if (dryRun) {
+        val bytes = after.toByteArray(Charsets.UTF_8)
+        val diff = TextDiff.unified(before, after, relative, current == null)
+        audited = false
+        return FileWritten(relative, ServerFiles.sha256(bytes), bytes.size.toLong(), current == null, null, diff.added, diff.removed,
+            "A dry run: nothing was applied. The server would add and remove entries to match this text and save the file in its own format, so the file may end up spelled differently.",
+            diff.text, diff.truncated, dryRun = true)
     }
     val backup = withContext(Dispatchers.IO) { files.keepBackup(file, config.limits.fileBackups) }
-    val changes = api.applyList(files.relative(file), after)
+    val changes = api.applyList(relative, after)
     // The server saves these lists right away, on its own thread; give it a moment.
     kotlinx.coroutines.delay(200)
     val saved = withContext(Dispatchers.IO) { if (Files.isRegularFile(file)) files.text(file) else "" }
-    val (added, removed) = lineDiff(before, saved)
-    auditTarget = files.relative(file)
+    val diff = TextDiff.unified(before, saved, relative, current == null)
     auditDetail = "$action, applied through the server: $changes"
-    return FileWritten(files.relative(file), files.sha256(file) ?: "", saved.length.toLong(), false, backup, added, removed,
-        "Applied through the server ($changes). The server wrote the file itself, in its own format.")
-}
-
-/** Lines only in [after] and only in [before], counted as multisets: rough, but enough to see what a write did. */
-fun lineDiff(before: String, after: String): Pair<Int, Int> {
-    // An empty file has no lines, not one empty line: a created file adds its lines and removes none.
-    fun lines(text: String) = if (text.isEmpty()) emptyList() else text.lines()
-    val old = lines(before).groupingBy { it }.eachCount()
-    val new = lines(after).groupingBy { it }.eachCount()
-    val added = new.entries.sumOf { (line, count) -> (count - (old[line] ?: 0)).coerceAtLeast(0) }
-    val removed = old.entries.sumOf { (line, count) -> (count - (new[line] ?: 0)).coerceAtLeast(0) }
-    return added to removed
+    return FileWritten(relative, files.sha256(file) ?: "", saved.length.toLong(), false, backup, diff.added, diff.removed,
+        "Applied through the server ($changes). The server wrote the file itself, in its own format.", diff.text, diff.truncated)
 }
 
 /** `12\ttext` lines, with `--` where numbers skip, as grep -n shows separate matches. */

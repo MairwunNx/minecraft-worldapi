@@ -189,7 +189,7 @@ class HttpServer<A : WorldApi>(
                     status = HttpStatusCode.BadRequest
                     throw error
                 } finally {
-                    if (endpoint.writes) audit(apiCall, status)
+                    if (endpoint.writes && apiCall.audited) audit(apiCall, status)
                 }
             }
         }

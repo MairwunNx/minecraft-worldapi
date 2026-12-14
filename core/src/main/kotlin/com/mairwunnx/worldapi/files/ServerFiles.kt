@@ -233,7 +233,7 @@ class ServerFiles(
         return Files.readString(path, StandardCharsets.UTF_8)
     }
 
-    fun sha256(path: Path): String? = if (path.isRegularFile()) HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path))) else null
+    fun sha256(path: Path): String? = if (path.isRegularFile()) sha256(Files.readAllBytes(path)) else null
 
     /**
      * A line that gives up once the deadline passes, so a regular expression that backtracks without end
@@ -412,12 +412,7 @@ class ServerFiles(
      */
     @Synchronized
     fun write(path: Path, content: String, expectedSha256: String?, keep: Int): Written {
-        val current = sha256(path)
-        if (expectedSha256 != null && !expectedSha256.equals(current ?: "", ignoreCase = true)) {
-            conflict("file_changed", "${relative(path)} changed since you read it (sha256 ${current ?: "none: the file doesn't exist"}); read it again")
-        }
-        val created = current == null
-        if (created && !path.parent.isDirectory()) badRequest("The folder ${relative(path.parent)} doesn't exist", "folder_not_found")
+        val created = check(path, expectedSha256)
         val backup = if (created) null else backup(path, keep)
         val bytes = content.toByteArray(StandardCharsets.UTF_8)
         val temporary = path.resolveSibling(".${path.name}.worldapi.tmp")
@@ -427,7 +422,21 @@ class ServerFiles(
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
         }
-        return Written(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), bytes.size.toLong(), backup?.let { backups.parent.relativize(it).toString().replace('\\', '/') }, created)
+        return Written(sha256(bytes), bytes.size.toLong(), backup?.let { backups.parent.relativize(it).toString().replace('\\', '/') }, created)
+    }
+
+    /**
+     * Checks that a write of [path] could go ahead, writing nothing: the file is still as the client read it
+     * ([expectedSha256]), and a new file's folder exists. Answers whether the write would create the file.
+     */
+    fun check(path: Path, expectedSha256: String?): Boolean {
+        val current = sha256(path)
+        if (expectedSha256 != null && !expectedSha256.equals(current ?: "", ignoreCase = true)) {
+            conflict("file_changed", "${relative(path)} changed since you read it (sha256 ${current ?: "none: the file doesn't exist"}); read it again")
+        }
+        val created = current == null
+        if (created && !path.parent.isDirectory()) badRequest("The folder ${relative(path.parent)} doesn't exist", "folder_not_found")
+        return created
     }
 
     /** Keeps the current version in the backups folder, for a file the server rewrites itself. */
@@ -641,6 +650,9 @@ class ServerFiles(
     private object Full : RuntimeException(null, null, false, false)
 
     companion object {
+        /** The SHA-256 of [bytes] in lowercase hex, as /files/read shows it. */
+        fun sha256(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
         /** What `/server/configs` lists. */
         private val CONFIGS = setOf("yml", "yaml", "json", "json5", "properties", "toml", "conf", "cfg", "ini", "txt", "lang", "mcmeta", "md", "csv", "sk")
 
