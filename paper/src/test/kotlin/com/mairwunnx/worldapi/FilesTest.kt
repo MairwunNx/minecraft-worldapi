@@ -373,4 +373,122 @@ class FilesTest {
         assertEquals(1 to 0, lineDiff("", "a"))
         assertEquals(0 to 1, lineDiff("a", ""))
     }
+
+    // ---- Search ----
+
+    private val roomy = ServerFiles.Budget(20_000, 256L shl 20, 10_000_000_000L, 8L shl 20)
+
+    private fun searchTree() {
+        root.resolve("server.properties").writeText("motd=Hello\nspawn-protection=16\nspawn-radius=10\n")
+        root.resolve("plugins/Alpha").createDirectories().resolve("config.yml").writeText("a: 1\nspawn_radius: 5\nb: 2\nc: 3\n")
+        root.resolve("plugins/beta").createDirectories().resolve("config.yml").writeText("nothing here\n")
+        Files.write(root.resolve("plugins/Alpha/data.bin"), byteArrayOf(115, 112, 97, 119, 110, 0, 1))
+    }
+
+    @Test
+    fun `a search by name finds files across the tree in order by path`() {
+        searchTree()
+        val found = files.search(root, Glob("config.yml"), null, 0, 100, false, roomy)
+        assertEquals(listOf("plugins/Alpha/config.yml", "plugins/beta/config.yml"), found.found.map { it.path })
+        assertNull(found.truncated)
+        assertTrue(found.found.all { it.size > 0 && it.modified.isNotEmpty() && it.lines == null })
+        // WorldAPI's own folder never shows, not even by name.
+        own.resolve("config.yml").writeText("tokens: []")
+        assertFalse(files.search(root, Glob("**/*.yml"), null, 0, 100, false, roomy).found.any { it.path.startsWith("plugins/WorldAPI") })
+        assertEquals(1, files.search(root, null, null, 0, 1, false, roomy).let { assertEquals("limit", it.truncated); it.found.size })
+    }
+
+    @Test
+    fun `a grep finds lines numbered as read numbers them, binaries skipped`() {
+        searchTree()
+        val found = files.search(root, null, Regex("spawn-radius|spawn_radius", RegexOption.IGNORE_CASE), 0, 100, false, roomy)
+        assertEquals(listOf("plugins/Alpha/config.yml", "server.properties"), found.found.map { it.path })
+        val properties = found.found.last()
+        assertEquals(1, properties.matches)
+        assertEquals(listOf(3), properties.lines!!.map { it.line })
+        assertEquals("spawn-radius=10", properties.lines!!.single().text)
+        val read = files.read(root.resolve("server.properties"), 3, 1, null, null, 0, 2_000, 10_000)
+        assertEquals(3 to "spawn-radius=10", read.lines.single())
+        assertEquals(1, found.skipped)
+    }
+
+    @Test
+    fun `a grep shows context, and filesOnly counts`() {
+        searchTree()
+        val withContext = files.search(root.resolve("plugins"), null, Regex("spawn"), 1, 100, false, roomy).found.single()
+        assertEquals(listOf(1 to false, 2 to true, 3 to false), withContext.lines!!.map { it.line to it.match })
+        val counted = files.search(root, null, Regex("spawn"), 0, 100, true, roomy)
+        assertEquals(listOf("plugins/Alpha/config.yml" to 1, "server.properties" to 2), counted.found.map { it.path to it.matches })
+        assertTrue(counted.found.all { it.lines == null })
+        assertEquals("limit", files.search(root, null, Regex("spawn"), 0, 1, true, roomy).truncated)
+    }
+
+    @Test
+    fun `the limit counts matching lines and stops with what it found`() {
+        root.resolve("many.txt").writeText((1..10).joinToString("\n") { "hit $it" })
+        val found = files.search(root, null, Regex("hit"), 0, 3, false, roomy)
+        assertEquals("limit", found.truncated)
+        assertEquals(listOf(1, 2, 3), found.found.single().lines!!.map { it.line })
+        assertEquals(3, found.found.single().matches)
+    }
+
+    @Test
+    fun `long lines are cut around the match`() {
+        root.resolve("long.txt").writeText("x".repeat(3_000) + "needle" + "y".repeat(3_000))
+        val text = files.search(root, null, Regex("needle"), 0, 100, false, roomy).found.single().lines!!.single().text
+        assertContains(text, "needle")
+        assertTrue(text.startsWith("…") && text.endsWith("…"))
+        assertEquals(ServerFiles.SEARCH_LINE_CHARS + 2, text.length)
+    }
+
+    @Test
+    fun `a budget that runs out answers with what was found`() {
+        for (i in 1..5) root.resolve("f$i.txt").writeText("match $i\n" + "z".repeat(1_000))
+        val files2 = files.search(root, null, Regex("match"), 0, 100, false, ServerFiles.Budget(2, 256L shl 20, 10_000_000_000L, 8L shl 20))
+        assertEquals("files", files2.truncated)
+        assertEquals(listOf("f1.txt", "f2.txt"), files2.found.map { it.path })
+        assertEquals(2, files2.scanned)
+        val bytes = files.search(root, null, Regex("match"), 0, 100, false, ServerFiles.Budget(20_000, 2_500, 10_000_000_000L, 8L shl 20))
+        assertEquals("bytes", bytes.truncated)
+        assertEquals(2, bytes.found.size)
+        assertEquals("time", files.search(root, null, Regex("match"), 0, 100, false, ServerFiles.Budget(20_000, 256L shl 20, 0, 8L shl 20)).truncated)
+        // A file over the size limit is skipped, not read.
+        val small = files.search(root, null, Regex("match"), 0, 100, false, ServerFiles.Budget(20_000, 256L shl 20, 10_000_000_000L, 100))
+        assertTrue(small.found.isEmpty())
+        assertEquals(5, small.skipped)
+    }
+
+    @Test
+    fun `a regular expression that backtracks without end times out`() {
+        root.resolve("evil.txt").writeText("a".repeat(200) + "!")
+        val error = assertFailsWith<ApiException> { files.search(root, null, Regex("(.*a){20}!!"), 0, 100, false, roomy, grepNanos = 50_000_000) }
+        assertEquals(400, error.status.value)
+        assertEquals("grep_timeout", error.code)
+    }
+
+    @Test
+    fun `gzip logs read only when asked for`() {
+        val logs = root.resolve("logs").createDirectories()
+        GZIPOutputStream(Files.newOutputStream(logs.resolve("2026-01-01-1.log.gz"))).use { it.write("old error\n".toByteArray()) }
+        logs.resolve("latest.log").writeText("new error\n")
+        assertEquals(listOf("logs/latest.log"), files.search(logs, null, Regex("error"), 0, 100, false, roomy).found.map { it.path })
+        assertEquals(listOf("logs/2026-01-01-1.log.gz"), files.search(logs, Glob("*.gz"), Regex("error"), 0, 100, false, roomy).found.map { it.path })
+        assertEquals(1, files.search(logs.resolve("2026-01-01-1.log.gz"), null, Regex("error"), 0, 100, false, roomy).found.size)
+    }
+
+    @Test
+    fun `what the client may not see stays out of a search`() {
+        searchTree()
+        root.resolve("logs").createDirectories().resolve("latest.log").writeText("spawn\n")
+        val hiding = ServerFiles(root, own, own.resolve("backups"), hidden = { listOf("plugins/Alpha/**") })
+        val found = hiding.search(root, null, Regex("spawn"), 0, 100, false, roomy) { !it.startsWith("logs") }
+        assertEquals(listOf("server.properties"), found.found.map { it.path })
+    }
+
+    @Test
+    fun `a folder link is not followed`() {
+        root.resolve("real").createDirectories().resolve("a.txt").writeText("hit")
+        Files.createSymbolicLink(root.resolve("loop"), root)
+        assertEquals(listOf("real/a.txt"), files.search(root, null, Regex("hit"), 0, 100, false, roomy).found.map { it.path })
+    }
 }

@@ -52,6 +52,43 @@ data class FolderSummary(
 data class ExtensionCount(val extension: String, val files: Int)
 
 @Serializable
+data class FileSearch(
+    /** Where the search started, relative to the server folder; empty for the server folder itself. */
+    val path: String,
+    /** Matching files by path; with grep, only files with a match. */
+    val files: List<FoundFile>,
+    /** Files looked at. */
+    val scanned: Int,
+    /** Files a grep didn't read: binaries, files over limits.searchFileBytes, and gzip logs not asked for. */
+    val skipped: Int = 0,
+    /** What ended the search early: `limit`, `files`, `bytes`, or `time`. The answer then holds what was found until then. */
+    val truncated: String? = null,
+    /** How to get the rest, when truncated. */
+    val hint: String? = null,
+)
+
+@Serializable
+data class FoundFile(
+    val path: String,
+    val size: Long,
+    val modified: String,
+    /** With grep: the matching lines shown, or with filesOnly every matching line in the file. */
+    val matches: Int? = null,
+    /** With grep and without filesOnly: matches and the context lines around them. */
+    val lines: List<FoundLine>? = null,
+)
+
+@Serializable
+data class FoundLine(
+    /** The line's number, as /files/read counts it for `offset`. */
+    val line: Int,
+    /** The line, cut to 500 characters around the match with `…` where text was left out. */
+    val text: String,
+    /** False for a context line. */
+    val match: Boolean,
+)
+
+@Serializable
 data class FileContent(
     val path: String,
     /** Numbered lines, `<number>\t<text>`, as an editor shows them; `--` marks skipped lines between grep matches. */

@@ -302,6 +302,11 @@ data class Limits(
     val maxReadChars: Int = 262_144,
     /** Earlier versions kept per file that /files changed, in WorldAPI's backups folder. */
     val fileBackups: Int = 10,
+    /** Files one GET /files/search may look at, and bytes it may read; it also stops after 10 seconds. */
+    val searchFiles: Int = 20_000,
+    val searchBytes: Long = 268_435_456,
+    /** A larger file doesn't read in a search with grep; /files/read still reads it. */
+    val searchFileBytes: Long = 8_388_608,
 )
 
 /** `/files` and the panel's file pages. */

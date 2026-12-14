@@ -167,42 +167,46 @@ class ServerFiles(
             out += number to line
             bytes += line.length + 8
         }
-        open(path, gzip, digest).use { reader ->
-            reader.lineSequence().forEach { text ->
-                total++
-                when {
-                    tail != null -> {
-                        before.addLast(total to text)
-                        if (before.size > tail) before.removeFirst()
-                    }
-                    grep == null -> when {
-                        total < offset -> {}
-                        total < offset + limit -> take(total, text)
-                        next == null -> next = total
-                    }
-                    total < offset -> {}
-                    grep.containsMatchIn(Timed(text, deadline)) -> {
-                        matches++
-                        if (shown < limit) {
-                            before.forEach { (n, t) -> take(n, t) }
-                            take(total, text)
-                            shown++
-                            after = context
-                        } else if (next == null) {
-                            next = total
+        try {
+            open(path, gzip, digest).use { reader ->
+                reader.lineSequence().forEach { text ->
+                    total++
+                    when {
+                        tail != null -> {
+                            before.addLast(total to text)
+                            if (before.size > tail) before.removeFirst()
                         }
-                        before.clear()
-                    }
-                    after > 0 -> {
-                        take(total, text)
-                        after--
-                    }
-                    context > 0 -> {
-                        before.addLast(total to text)
-                        if (before.size > context) before.removeFirst()
+                        grep == null -> when {
+                            total < offset -> {}
+                            total < offset + limit -> take(total, text)
+                            next == null -> next = total
+                        }
+                        total < offset -> {}
+                        grep.containsMatchIn(Timed(text, deadline)) -> {
+                            matches++
+                            if (shown < limit) {
+                                before.forEach { (n, t) -> take(n, t) }
+                                take(total, text)
+                                shown++
+                                after = context
+                            } else if (next == null) {
+                                next = total
+                            }
+                            before.clear()
+                        }
+                        after > 0 -> {
+                            take(total, text)
+                            after--
+                        }
+                        context > 0 -> {
+                            before.addLast(total to text)
+                            if (before.size > context) before.removeFirst()
+                        }
                     }
                 }
             }
+        } catch (_: TimedOut) {
+            grepTimeout()
         }
         if (tail != null) before.forEach { (n, t) -> take(n, t) }
         return Read(out, total, cut, if (grep != null) matches else null, next, digest?.let { HexFormat.of().formatHex(it.digest()) })
@@ -239,11 +243,162 @@ class ServerFiles(
         private var reads = 0
         override val length get() = text.length
         override fun get(index: Int): Char {
-            if (++reads and 0xFFF == 0 && System.nanoTime() > deadline) badRequest("grep took too long; use a simpler pattern", "grep_timeout")
+            if (++reads and 0xFFF == 0 && System.nanoTime() > deadline) throw TimedOut
             return text[index]
         }
         override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = Timed(text.subSequence(startIndex, endIndex), deadline)
         override fun toString() = text.toString()
+    }
+
+    /** A [Timed] line past its deadline. */
+    private object TimedOut : RuntimeException(null, null, false, false)
+
+    private fun grepTimeout(): Nothing = badRequest("grep took too long; use a simpler pattern", "grep_timeout")
+
+    // ---- Searching ----
+
+    /** What one search may spend: files seen, bytes read, time, and the largest file it reads. */
+    class Budget(val files: Int, val bytes: Long, val nanos: Long, val fileBytes: Long)
+
+    class Found(val path: String, val size: Long, val modified: String, val matches: Int?, val lines: List<FoundLine>?)
+
+    /** A matching line, or with [match] false one of the context lines around it. */
+    class FoundLine(val line: Int, val text: String, val match: Boolean)
+
+    /**
+     * A search's result: [truncated] says what ran out (`files`, `bytes`, `time`, or `limit`), and then [found] is what was found until then.
+     * [skipped] counts files a grep didn't read: binaries, files over the size limit, and gzip that wasn't asked for.
+     */
+    class Search(val found: List<Found>, val scanned: Int, val skipped: Int, val truncated: String?)
+
+    /**
+     * Searches [start], a folder or one file, and everything below it, in the order of the paths by name.
+     * Without [grep], it finds the files whose path relative to [start] matches [name], [limit] at most.
+     * With [grep], it reads the text files [name] lets through and finds up to [limit] matching lines, each with [context]
+     * lines around it, numbered as [read] numbers them; with [filesOnly] it counts each file's matches and [limit] counts files.
+     * Binaries, files over [Budget.fileBytes], and gzip don't read, unless gzip is [start] itself or [name] mentions `gz`.
+     * [visible] tells, by the path relative to the server folder, whether the client may see a file or folder (logs/ needs logs:read).
+     * Folder links aren't followed, so a link can't loop the walk. A regular expression that takes more than [grepNanos]
+     * on one file answers 400 `grep_timeout`. Any budget that runs out ends the search with what it found.
+     */
+    fun search(
+        start: Path, name: Glob?, grep: Regex?, context: Int, limit: Int, filesOnly: Boolean, budget: Budget,
+        grepNanos: Long = GREP_NANOS, visible: (String) -> Boolean = { true },
+    ): Search {
+        if (!Files.exists(start)) notFound("file_not_found", "No file or folder ${relative(start)}")
+        val deadline = System.nanoTime() + budget.nanos
+        val gzipAsked = start.isRegularFile() || name?.pattern?.contains("gz", ignoreCase = true) == true
+        val found = ArrayList<Found>()
+        var scanned = 0
+        var skipped = 0
+        var bytes = 0L
+        var shown = 0
+        var truncated: String? = null
+
+        fun stop(reason: String): Nothing {
+            truncated = reason
+            throw Full
+        }
+
+        fun found(file: Path, matches: Int?, lines: List<FoundLine>?) = Found(
+            relative(file), runCatching { file.fileSize() }.getOrDefault(0L),
+            runCatching { file.getLastModifiedTime().toInstant().toString() }.getOrDefault(""), matches, lines,
+        )
+
+        fun grepFile(file: Path, size: Long) {
+            val gzip = file.name.lowercase().endsWith(".gz")
+            if (gzip && !gzipAsked || size > budget.fileBytes || !gzip && binary(file)) { skipped++; return }
+            if (bytes + size > budget.bytes) stop("bytes")
+            bytes += size
+            val fileDeadline = minOf(deadline, System.nanoTime() + grepNanos)
+            val lines = ArrayList<FoundLine>()
+            val before = ArrayDeque<FoundLine>()
+            var matches = 0
+            var after = 0
+            var total = 0
+            try {
+                open(file, gzip, null).use { reader ->
+                    for (text in reader.lineSequence()) {
+                        total++
+                        if (total and 0xFF == 0 && System.nanoTime() > deadline) {
+                            if (matches > 0) found += found(file, matches, if (filesOnly) null else lines)
+                            stop("time")
+                        }
+                        val match = grep!!.find(Timed(text, fileDeadline))
+                        if (match != null) {
+                            matches++
+                            if (filesOnly) continue
+                            if (shown == limit) {
+                                if (matches > 1) found += found(file, matches - 1, lines)
+                                stop("limit")
+                            }
+                            lines += before
+                            before.clear()
+                            lines += FoundLine(total, around(text, match.range.first), true)
+                            shown++
+                            after = context
+                        } else if (!filesOnly && after > 0) {
+                            lines += FoundLine(total, around(text, 0), false)
+                            after--
+                        } else if (!filesOnly && context > 0) {
+                            before.addLast(FoundLine(total, around(text, 0), false))
+                            if (before.size > context) before.removeFirst()
+                        }
+                    }
+                }
+            } catch (_: TimedOut) {
+                if (System.nanoTime() > deadline) {
+                    if (matches > 0) found += found(file, matches, if (filesOnly) null else lines)
+                    stop("time")
+                }
+                grepTimeout()
+            } catch (_: java.io.IOException) {
+                skipped++
+                return
+            }
+            if (matches > 0) {
+                if (filesOnly && found.size == limit) stop("limit")
+                found += found(file, matches, if (filesOnly) null else lines)
+            }
+        }
+
+        fun visit(file: Path, size: Long) {
+            if (++scanned > budget.files) { scanned--; stop("files") }
+            if (System.nanoTime() > deadline) stop("time")
+            if (name != null && !name.matches(if (file == start) file.name else start.relativize(file).toString().replace('\\', '/'))) return
+            if (grep != null) return grepFile(file, size)
+            if (found.size == limit) stop("limit")
+            found += found(file, null, null)
+        }
+
+        fun walk(dir: Path) {
+            val inside = try {
+                Files.list(dir).use { it.toList() }
+            } catch (_: java.io.IOException) {
+                return
+            }
+            val sorted = inside.filter { !denied(it) && linkStaysInside(it) && visible(relative(it)) }
+                .sortedWith(compareBy<Path>({ it.name.lowercase() }, { it.name }))
+            for (path in sorted) {
+                if (Files.isSymbolicLink(path) && path.isDirectory()) continue
+                if (path.isDirectory()) walk(path)
+                else if (path.isRegularFile()) visit(path, runCatching { path.fileSize() }.getOrDefault(0L))
+            }
+        }
+
+        try {
+            if (start.isRegularFile()) visit(start, start.fileSize()) else walk(start)
+        } catch (_: Full) {
+        }
+        return Search(found, scanned, skipped, truncated)
+    }
+
+    /** A line of at most [SEARCH_LINE_CHARS], cut around the match at [at] when it's longer, with `…` where text was left out. */
+    private fun around(text: String, at: Int): String {
+        if (text.length <= SEARCH_LINE_CHARS) return text
+        val from = (at - SEARCH_LINE_CHARS / 4).coerceIn(0, text.length - SEARCH_LINE_CHARS)
+        val to = from + SEARCH_LINE_CHARS
+        return (if (from > 0) "…" else "") + text.substring(from, to) + (if (to < text.length) "…" else "")
     }
 
     // ---- Writing ----
@@ -500,7 +655,10 @@ class ServerFiles(
         private const val SUMMARY_EACH_NANOS = 1_000_000_000L
 
         /** How long one grep may search a file. */
-        private const val GREP_NANOS = 5_000_000_000L
+        const val GREP_NANOS = 5_000_000_000L
+
+        /** Characters a search shows of one line; a longer one is cut around its match. */
+        const val SEARCH_LINE_CHARS = 500
 
         private val STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC)
 

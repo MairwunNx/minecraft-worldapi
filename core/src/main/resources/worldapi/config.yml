@@ -206,6 +206,11 @@ limits:
   maxReadChars: 262144
   # Earlier versions kept per file that /files changed, in plugins/WorldAPI/backups.
   fileBackups: 10
+  # GET /files/search looks at this many files and reads this many bytes (256 MiB) at most,
+  # for 10 seconds, then answers with what it found. A file over searchFileBytes (8 MiB) isn't grepped.
+  searchFiles: 20000
+  searchBytes: 268435456
+  searchFileBytes: 8388608
 
 files:
   # /files and the admin panel's Files page reach every file in the server folder but

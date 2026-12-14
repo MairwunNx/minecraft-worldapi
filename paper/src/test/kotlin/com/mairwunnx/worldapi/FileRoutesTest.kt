@@ -39,12 +39,14 @@ class FileRoutesTest {
     private val writer = "writer-token-0123456789"
     private val owner = "owner-token-0123456789"
     private val reader = "reader-token-0123456789"
+    private val logger = "logger-token-0123456789"
     private val config = WorldApiConfig(
         auth = Auth(
             tokens = listOf(
                 Token("writer", writer, listOf("files:read", "files:write")),
                 Token("owner", owner, listOf("owner")),
                 Token("reader", reader, listOf("files:read")),
+                Token("logger", logger, listOf("logs:read")),
             ),
         ),
         files = FileSettings(hidden = listOf("*.secret", "plugins/Private/**")),
@@ -169,5 +171,36 @@ class FileRoutesTest {
         val yml = json(list(reader, "depth" to 5, "pattern" to "*.{yml,log}").bodyAsText())["entries"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
         assertEquals(listOf("plugins", "plugins/TAB", "plugins/TAB/config.yml", "plugins/TAB/groups.yml"), yml)
         for (bad in listOf("depth" to 6, "limit" to 0, "collapseAt" to 0, "cursor" to "%%%")) assertEquals(HttpStatusCode.BadRequest, list(reader, bad).status, bad.first)
+    }
+
+    @Test
+    fun `a search shows each client what it may read`() = test { fake ->
+        fake.root.resolve("server.properties").writeText("motd=Hi\nspawn-radius=10\n")
+        fake.root.resolve("logs").createDirectories().resolve("latest.log").writeText("spawn-radius changed\n")
+        fake.root.resolve("plugins/Private").createDirectories().resolve("config.yml").writeText("spawn_radius: 1\n")
+        fake.own.resolve("config.yml").writeText("spawn-radius: secret")
+        suspend fun search(token: String, vararg query: Pair<String, String>) = client.get("/api/v1/files/search") {
+            bearerAuth(token)
+            query.forEach { (key, value) -> parameter(key, value) }
+        }
+        fun paths(body: String) = json(body)["files"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
+        val grep = arrayOf("grep" to "spawn-radius|spawn_radius", "regex" to "true")
+        val read = search(reader, *grep)
+        assertEquals(HttpStatusCode.OK, read.status)
+        assertEquals(listOf("server.properties"), paths(read.bodyAsText()))
+        val line = json(read.bodyAsText())["files"]!!.jsonArray.single().jsonObject["lines"]!!.jsonArray.single().jsonObject
+        assertEquals(2, line["line"]!!.jsonPrimitive.content.toInt())
+        assertEquals(listOf("logs/latest.log"), paths(search(logger, *grep).bodyAsText()))
+        assertEquals(listOf("logs/latest.log", "server.properties"), paths(search(owner, *grep).bodyAsText()))
+        assertEquals(HttpStatusCode.Forbidden, search(reader, "path" to "logs", "grep" to "spawn").status)
+        assertEquals(HttpStatusCode.Forbidden, search(logger, "path" to "plugins", "grep" to "spawn").status)
+        assertEquals(HttpStatusCode.Forbidden, search(owner, "path" to "plugins/WorldAPI", "grep" to "spawn").status)
+        val named = json(search(reader, "name" to "*.properties").bodyAsText())["files"]!!.jsonArray.single().jsonObject
+        assertEquals("server.properties", named["path"]!!.jsonPrimitive.content)
+        assertTrue("size" in named && "modified" in named && "lines" !in named)
+        val counted = json(search(owner, "grep" to "spawn", "filesOnly" to "true").bodyAsText())["files"]!!.jsonArray
+        assertEquals(listOf(1, 1), counted.map { it.jsonObject["matches"]!!.jsonPrimitive.content.toInt() })
+        assertEquals(HttpStatusCode.BadRequest, search(owner, "grep" to "(", "regex" to "true").status)
+        assertEquals(HttpStatusCode.BadRequest, search(owner, "grep" to "x", "context" to "6").status)
     }
 }
