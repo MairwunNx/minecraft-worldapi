@@ -6,9 +6,17 @@ import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutt
 import { useEffect, useRef } from "react";
 import { highlighter, languageFor } from "@/lib/highlight";
 
+/** A place to put the cursor; a new `at` moves it there again. Lines and columns count from 1. */
+export interface EditorTarget {
+  line: number;
+  column?: number | null;
+  at: number;
+}
+
 /** CodeMirror 6 for configs. It styles itself through style elements, which the panel's CSP allows. */
-export const CodeEditor = ({ path, value, onChange, label }: { path: string; value: string; onChange: (value: string) => void; label: string }) => {
+export const CodeEditor = ({ path, value, onChange, label, goto }: { path: string; value: string; onChange: (value: string) => void; label: string; goto?: EditorTarget }) => {
   const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView | null>(null);
   const changed = useRef(onChange);
   changed.current = onChange;
   useEffect(() => {
@@ -37,8 +45,20 @@ export const CodeEditor = ({ path, value, onChange, label }: { path: string; val
         ],
       }),
     });
-    return () => view.destroy();
+    editor.current = view;
+    return () => {
+      editor.current = null;
+      view.destroy();
+    };
     // The editor owns its text after the start; a new file mounts a new editor.
   }, [path]);
+  useEffect(() => {
+    const view = editor.current;
+    if (!view || !goto) return;
+    const line = view.state.doc.line(Math.min(Math.max(1, goto.line), view.state.doc.lines));
+    const position = Math.min(line.from + Math.max(0, (goto.column ?? 1) - 1), line.to);
+    view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "center" }) });
+    view.focus();
+  }, [goto]);
   return <div ref={host} className="h-[65dvh] min-h-72 overflow-hidden rounded-lg border" />;
 };

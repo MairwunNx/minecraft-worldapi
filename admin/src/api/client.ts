@@ -25,6 +25,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** What some errors add: invalid_syntax's line and fragment, edit_not_found's closest text. */
+    readonly detail?: Schema<"ErrorDetail">,
   ) {
     super(message);
   }
@@ -32,8 +34,8 @@ export class ApiError extends Error {
 
 /** WorldAPI's errors look the same everywhere: {"error":{"code","message"}}. */
 const toError = async (response: Response) => {
-  const data = (await response.json().catch(() => null)) as { error?: { code: string; message: string } } | null;
-  return new ApiError(response.status, data?.error?.code ?? "http_error", data?.error?.message ?? response.statusText);
+  const data = (await response.json().catch(() => null)) as { error?: Schema<"ErrorDetail"> } | null;
+  return new ApiError(response.status, data?.error?.code ?? "http_error", data?.error?.message ?? response.statusText, data?.error);
 };
 
 /** The session cookie rides along by itself; writes also prove they came from the panel, or WorldAPI answers 403 csrf. */

@@ -80,7 +80,17 @@ const chat = page("/chat", ChatPage);
 const files = createRoute({
   getParentRoute: () => app,
   path: "/files",
-  validateSearch: z.object({ file: z.string().optional().catch(undefined) }),
+  validateSearch: z.object({
+    /** The folder shown; the server folder when absent. */
+    dir: z.string().optional().catch(undefined),
+    /** The file shown instead of a folder, at line when given, in the editor with edit. */
+    file: z.string().optional().catch(undefined),
+    line: z.number().int().positive().optional().catch(undefined),
+    edit: z.boolean().optional().catch(undefined),
+    /** A search in dir: by name, or by text with text. */
+    q: z.string().optional().catch(undefined),
+    text: z.boolean().optional().catch(undefined),
+  }),
   component: FilesPage,
 });
 const plugins = page("/plugins", PluginsPage);
