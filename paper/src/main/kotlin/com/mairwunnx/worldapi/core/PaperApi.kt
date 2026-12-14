@@ -48,7 +48,9 @@ class PaperApi(
     webhooks: com.mairwunnx.worldapi.webhooks.Webhooks = com.mairwunnx.worldapi.webhooks.Webhooks(configRef::get, version, java.util.logging.Logger.getLogger("WorldAPI")),
 ) : WorldApi(main, history, bus, tokens, configRef, version, vanished, extensions, tamed, experience, accounts, icons, files, webhooks) {
     /** A restart with a countdown, scheduled through POST /server/restart. */
-    val restart by lazy { paperRestart(server, main, CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
+    val restart by lazy { paperRestart(server, main, CoroutineScope(SupervisorJob() + Dispatchers.Default), bootId = boot.id, stopping = ::stopping) }
+
+    override fun notEnabled() = server.pluginManager.plugins.filterNot { it.isEnabled }.map { it.name }.sorted()
 
     override val changes = com.mairwunnx.worldapi.changes.Changes<org.bukkit.block.BlockState> { config.limits.undoBlocks }
 
@@ -111,7 +113,7 @@ private val REGISTRY_KEYS: Map<String, RegistryKey<out Keyed>> = mapOf(
 )
 
 /** [Restart] on Paper: a gold broadcast, then players and worlds saved before the server shuts down. */
-fun paperRestart(server: Server, main: MainThread, scope: CoroutineScope, secondMillis: Long = 1_000) = Restart(
+fun paperRestart(server: Server, main: MainThread, scope: CoroutineScope, secondMillis: Long = 1_000, bootId: String? = null, stopping: () -> Unit = {}) = Restart(
     main, scope,
     { text -> server.broadcast(net.kyori.adventure.text.Component.text(text, net.kyori.adventure.text.format.NamedTextColor.GOLD)) },
     {
@@ -120,4 +122,6 @@ fun paperRestart(server: Server, main: MainThread, scope: CoroutineScope, second
         server.shutdown()
     },
     secondMillis,
+    bootId,
+    stopping,
 )

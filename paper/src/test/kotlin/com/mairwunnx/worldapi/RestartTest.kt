@@ -2,6 +2,7 @@ package com.mairwunnx.worldapi
 
 import com.mairwunnx.worldapi.core.MainThread
 import com.mairwunnx.worldapi.core.Restart
+import com.mairwunnx.worldapi.core.paperRestart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +30,7 @@ class RestartTest {
         if (method.returnType == Integer.TYPE) 0 else null
     } as Server
 
-    private fun restart() = com.mairwunnx.worldapi.core.paperRestart(server, MainThread.Immediate, CoroutineScope(SupervisorJob() + Dispatchers.Default), secondMillis = 20)
+    private fun restart() = paperRestart(server, MainThread.Immediate, CoroutineScope(SupervisorJob() + Dispatchers.Default), secondMillis = 20, bootId = "boot-1") { calls += "stopping" }
 
     @Test
     fun `a countdown warns, saves, and stops the server`() = runBlocking {
@@ -37,12 +38,14 @@ class RestartTest {
         val status = restart.schedule(3, "new plugins")
         assertTrue(status.scheduled)
         assertEquals("new plugins", status.message)
+        assertEquals("boot-1", status.bootId)
         delay(400)
         assertEquals(
-            listOf("say Server restarts in 3 seconds: new plugins", "say Server restarts in 2 seconds: new plugins", "say Server restarts in 1 second: new plugins", "say Server restarting now", "savePlayers", "shutdown"),
+            listOf("say Server restarts in 3 seconds: new plugins", "say Server restarts in 2 seconds: new plugins", "say Server restarts in 1 second: new plugins", "say Server restarting now", "stopping", "savePlayers", "shutdown"),
             calls.toList(),
         )
         assertFalse(restart.status().scheduled)
+        assertEquals("boot-1", restart.status().bootId)
     }
 
     @Test

@@ -20,6 +20,10 @@ class Restart(
     private val broadcast: (String) -> Unit,
     private val shutdown: () -> Unit,
     private val secondMillis: Long = 1_000,
+    /** This run's id, which every status carries. */
+    private val bootId: String? = null,
+    /** Called on the server thread when the countdown ends, before [shutdown]. */
+    private val stopping: () -> Unit = {},
 ) {
     private class Pending(val job: Job, val at: Instant, val message: String?, val stop: Boolean)
 
@@ -41,6 +45,7 @@ class Restart(
                 try {
                     main.call {
                         broadcast(if (stop) "Server stopping now" else "Server restarting now")
+                        stopping()
                         shutdown()
                     }
                     break
@@ -68,9 +73,9 @@ class Restart(
     }
 
     fun status(): RestartStatus {
-        val current = pending?.takeIf { it.job.isActive } ?: return RestartStatus(scheduled = false)
+        val current = pending?.takeIf { it.job.isActive } ?: return RestartStatus(scheduled = false, bootId = bootId)
         val left = (current.at.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0) / 1000
-        return RestartStatus(scheduled = true, at = current.at.toString(), secondsLeft = left, message = current.message, kind = if (current.stop) "stop" else "restart")
+        return RestartStatus(scheduled = true, at = current.at.toString(), secondsLeft = left, message = current.message, kind = if (current.stop) "stop" else "restart", bootId = bootId)
     }
 
     /** A warning lost to a busy tick isn't worth stopping the countdown for. */

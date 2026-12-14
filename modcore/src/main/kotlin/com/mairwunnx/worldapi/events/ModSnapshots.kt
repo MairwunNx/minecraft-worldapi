@@ -27,10 +27,7 @@ class ModSnapshots(private val api: ModApi) : SnapshotSource {
             Topic.WORLD_TIME -> worlds.map { ApiEvent(topic, WorldTime.serializer().json(worldTime(it)), world = it.worldName, subject = it.worldName) }
             Topic.WORLD_WEATHER -> worlds.map { ApiEvent(topic, Weather.serializer().json(weather(it)), world = it.worldName, subject = it.worldName) }
             Topic.SERVER_PERFORMANCE -> listOf(ApiEvent(topic, Performance.serializer().json(performance(api)), subject = "server"))
-            Topic.SERVER_STATUS -> listOf(ApiEvent(topic, buildJsonObject {
-                put("status", "running")
-                put("online", players.size - vanished.size)
-            }))
+            Topic.SERVER_STATUS -> listOf(api.boot.event("running") { put("online", players.size - vanished.size) })
             // For join and leave, the snapshot is who is online right now.
             Topic.PLAYER_JOIN, Topic.PLAYER_LEAVE -> players.map { it.event(Topic.PLAYER_JOIN, buildJsonObject { put("online", true) }) }
             Topic.PLAYER_MOVE -> players.map { it.event(topic, buildJsonObject { put("location", it.locationJson()) }) }

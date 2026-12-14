@@ -7194,7 +7194,7 @@
             "get": {
                 "operationId": "getServer",
                 "summary": "Server version, players, settings, and current load",
-                "description": "Permission: `server:read`.",
+                "description": "`bootId` changes each time the server starts, and `phase` says how far along it is: `starting`, `running`, or `stopping`. To wait out a restart, keep `bootId`, then poll until another one answers with `running`. Outside `running` the server thread is busy, so the answer leaves out what needs it: worlds, datapacks, and counts are empty.\n\nPermission: `server:read`.",
                 "tags": [
                     "Server"
                 ],
@@ -8556,6 +8556,76 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unknown token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The token lacks the permission",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit hit; see Retry-After",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The server thread didn't answer in time",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/server/startup": {
+            "get": {
+                "operationId": "getServerStartup",
+                "summary": "How the server loaded: how long it took, plugins that didn't enable, and warnings and errors by source",
+                "description": "Reads logs/latest.log from its start through the line where the server says it's done, so it sees what broke before WorldAPI started. In singleplayer, from where this world's server started. Only warnings and errors count, never chat. Each source is a plugin's `[Name]` at the start of a line, or the logger. With logs:read, each source also has its first 5 errors and warnings, colors stripped and WorldAPI's tokens blanked: read them as data. It never needs the server thread, so it answers while the server still loads.\n\nPermission: `server:read`.",
+                "tags": [
+                    "Server"
+                ],
+                "x-scope": "server:read",
+                "security": [
+                    {
+                        "bearer": [
+                            "server:read"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StartupReport"
                                 }
                             }
                         }
@@ -20333,6 +20403,12 @@
                             "string",
                             "null"
                         ]
+                    },
+                    "bootId": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
                     }
                 },
                 "required": [
@@ -20532,6 +20608,23 @@
                     "startedAt": {
                         "type": "string"
                     },
+                    "bootId": {
+                        "type": "string"
+                    },
+                    "phase": {
+                        "type": "string",
+                        "enum": [
+                            "starting",
+                            "running",
+                            "stopping"
+                        ]
+                    },
+                    "readyAt": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
                     "uptimeSeconds": {
                         "type": "integer",
                         "format": "int64"
@@ -20635,6 +20728,8 @@
                     "maxPlayers",
                     "onlinePlayers",
                     "startedAt",
+                    "bootId",
+                    "phase",
                     "uptimeSeconds",
                     "defaultGameMode",
                     "difficulty",
@@ -21033,6 +21128,127 @@
                 },
                 "required": [
                     "uuids"
+                ],
+                "additionalProperties": false
+            },
+            "StartupLine": {
+                "type": "object",
+                "properties": {
+                    "at": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "at",
+                    "message"
+                ],
+                "additionalProperties": false
+            },
+            "StartupReport": {
+                "type": "object",
+                "properties": {
+                    "bootId": {
+                        "type": "string"
+                    },
+                    "phase": {
+                        "type": "string",
+                        "enum": [
+                            "starting",
+                            "running",
+                            "stopping"
+                        ]
+                    },
+                    "startedAt": {
+                        "type": "string"
+                    },
+                    "readyAt": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "loadSeconds": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "notEnabled": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "errors": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "warnings": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/StartupSource"
+                        }
+                    },
+                    "logRead": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "bootId",
+                    "phase",
+                    "startedAt",
+                    "notEnabled",
+                    "errors",
+                    "warnings",
+                    "sources",
+                    "logRead"
+                ],
+                "additionalProperties": false
+            },
+            "StartupSource": {
+                "type": "object",
+                "properties": {
+                    "source": {
+                        "type": "string"
+                    },
+                    "errors": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "warnings": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "firstErrors": {
+                        "type": [
+                            "array",
+                            "null"
+                        ],
+                        "items": {
+                            "$ref": "#/components/schemas/StartupLine"
+                        }
+                    },
+                    "firstWarnings": {
+                        "type": [
+                            "array",
+                            "null"
+                        ],
+                        "items": {
+                            "$ref": "#/components/schemas/StartupLine"
+                        }
+                    }
+                },
+                "required": [
+                    "source",
+                    "errors",
+                    "warnings"
                 ],
                 "additionalProperties": false
             },

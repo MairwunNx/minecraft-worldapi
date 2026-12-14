@@ -70,11 +70,11 @@ class ModApi(
             server.playerList.saveAll()
             server.saveAllChunks(true, true, true)
             server.halt(false)
-        })
+        }, bootId = boot.id, stopping = ::stopping)
     }
 
     /** Whether this is the server under a singleplayer world, opened to LAN or not. */
-    val integrated: Boolean get() = server.isSingleplayer
+    override val integrated: Boolean get() = server.isSingleplayer
 
     override val scripts: Scripts? = null
 

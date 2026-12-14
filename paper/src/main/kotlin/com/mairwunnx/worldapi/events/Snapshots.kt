@@ -1,6 +1,7 @@
 package com.mairwunnx.worldapi.events
 
 import com.mairwunnx.worldapi.bukkit.isVanished
+import com.mairwunnx.worldapi.core.Boot
 import com.mairwunnx.worldapi.core.MainThread
 import com.mairwunnx.worldapi.model.InventoryView
 import com.mairwunnx.worldapi.model.Performance
@@ -16,7 +17,7 @@ import kotlinx.serialization.json.put
 import org.bukkit.Server
 
 /** The current state of a topic, so a new subscriber doesn't wait for the next change. */
-class Snapshots(private val server: Server, private val main: MainThread) : SnapshotSource {
+class Snapshots(private val server: Server, private val main: MainThread, private val boot: Boot) : SnapshotSource {
     override suspend fun snapshot(topic: Topic, filter: Filter?): List<ApiEvent> = main.call {
         val worlds = server.worlds.filter { filter?.world == null || it.name.equals(filter.world, ignoreCase = true) }
         val players = server.onlinePlayers.toList()
@@ -25,10 +26,7 @@ class Snapshots(private val server: Server, private val main: MainThread) : Snap
             Topic.WORLD_TIME -> worlds.map { ApiEvent(topic, WorldTime.serializer().json(worldTime(it)), world = it.name, subject = it.name) }
             Topic.WORLD_WEATHER -> worlds.map { ApiEvent(topic, Weather.serializer().json(weather(it)), world = it.name, subject = it.name) }
             Topic.SERVER_PERFORMANCE -> listOf(ApiEvent(topic, Performance.serializer().json(performance(server)), subject = "server"))
-            Topic.SERVER_STATUS -> listOf(ApiEvent(topic, buildJsonObject {
-                put("status", "running")
-                put("online", players.size - vanished.size)
-            }))
+            Topic.SERVER_STATUS -> listOf(boot.event("running") { put("online", players.size - vanished.size) })
             // For join and leave, the snapshot is who is online right now.
             Topic.PLAYER_JOIN, Topic.PLAYER_LEAVE -> players.map { it.event(Topic.PLAYER_JOIN, buildJsonObject { put("online", true) }) }
             Topic.PLAYER_MOVE -> players.map { it.event(topic, buildJsonObject { put("location", it.location.json()) }) }

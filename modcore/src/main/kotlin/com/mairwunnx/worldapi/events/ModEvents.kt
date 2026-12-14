@@ -1,5 +1,6 @@
 package com.mairwunnx.worldapi.events
 
+import com.mairwunnx.worldapi.core.Boot
 import com.mairwunnx.worldapi.api.ApiJson
 import com.mairwunnx.worldapi.game.Names
 import com.mairwunnx.worldapi.model.PlayerRef
@@ -60,6 +61,7 @@ class ModEvents(
     private val vanished: Vanished,
     private val chatEnabled: () -> Boolean,
     private val whispers: Whispers,
+    private val boot: Boot,
 ) {
     private val joinedAt = ConcurrentHashMap<UUID, Long>()
     private val lastDamage = ConcurrentHashMap<UUID, Long>()
@@ -359,6 +361,6 @@ class ModEvents(
         val now = System.currentTimeMillis()
         if (now - lastSave < 5_000) return
         lastSave = now
-        if (bus.interest(Topic.SERVER_STATUS)) bus.stream(ApiEvent(Topic.SERVER_STATUS, buildJsonObject { put("status", "saved") }))
+        if (bus.interest(Topic.SERVER_STATUS)) bus.stream(boot.event("saved"))
     }
 }

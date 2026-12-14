@@ -1,5 +1,9 @@
 package com.mairwunnx.worldapi
 
+import org.bukkit.event.server.ServerLoadEvent
+import org.bukkit.event.EventPriority
+import org.bukkit.event.EventHandler
+import org.bukkit.event.Listener
 import com.mairwunnx.worldapi.api.Scope
 import com.mairwunnx.worldapi.api.HttpServer
 import com.mairwunnx.worldapi.api.Usage
@@ -12,12 +16,10 @@ import com.mairwunnx.worldapi.config.WorldApiConfig
 import com.mairwunnx.worldapi.core.BukkitMainThread
 import com.mairwunnx.worldapi.core.ConsoleAppender
 import com.mairwunnx.worldapi.core.PaperApi
-import com.mairwunnx.worldapi.events.ApiEvent
 import com.mairwunnx.worldapi.events.EventBus
 import com.mairwunnx.worldapi.events.Listeners
 import com.mairwunnx.worldapi.events.Sampler
 import com.mairwunnx.worldapi.events.Snapshots
-import com.mairwunnx.worldapi.events.Topic
 import com.mairwunnx.worldapi.events.Whispers
 import com.mairwunnx.worldapi.events.Windows
 import com.mairwunnx.worldapi.expansion.WorldApiExpansions
@@ -52,7 +54,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.bukkit.plugin.java.JavaPlugin
 import com.mairwunnx.worldapi.bukkit.findKnown
@@ -117,15 +118,22 @@ class WorldApiPlugin : JavaPlugin() {
         val menu = TokenMenu(this, tokens, { config.get().auth.groups }, logger)
         server.pluginManager.registerEvents(menu, this)
 
-        hub = WebSocketHub(config::get, { token -> http?.authenticate(token) }, Snapshots(server, main))
+        hub = WebSocketHub(config::get, { token -> http?.authenticate(token) }, Snapshots(server, main, api.boot))
         bus.subscribe(hub)
         val webhooks = api.webhooks
         bus.subscribe(webhooks)
         bus.interest = { hub.wants(it) || webhooks.wants(it) }
 
         val windows = Windows(bus) { config.get().websocket.blockWindowSeconds }
-        val listeners = Listeners(this, bus, history, api.experience, windows, vanished, { config.get().events.chat }, Whispers { config.get().events })
+        val listeners = Listeners(this, bus, history, api.experience, windows, vanished, { config.get().events.chat }, Whispers { config.get().events }, api.boot)
         server.pluginManager.registerEvents(listeners, this)
+        // The server has loaded once every plugin is enabled and the worlds are in; GET /server says `running` from then.
+        server.pluginManager.registerEvents(object : Listener {
+            @EventHandler(priority = EventPriority.MONITOR)
+            fun loaded(event: ServerLoadEvent) {
+                if (event.type == ServerLoadEvent.LoadType.STARTUP) api.ready()
+            }
+        }, this)
         server.pluginManager.registerEvents(api.commands, this)
         val taming = Taming(this, api.tamed, logger)
         server.pluginManager.registerEvents(taming, this)
@@ -161,13 +169,12 @@ class WorldApiPlugin : JavaPlugin() {
         startHttp()
         plan = Plan.start(this, api, { hub.size }, Routes.all.size)
         metrics = BStats.start(this, loaded.metrics, loaded.database.type, usage)
-        // The first tick means the worlds are loaded and the server is accepting players.
+        // The first tick means the worlds are loaded and the server is accepting players. Enabled on a running server,
+        // as by a plugin manager, WorldAPI never sees ServerLoadEvent, so the server counts as ready here too.
         server.scheduler.runTask(this, Runnable {
+            api.ready()
             taming.seed()
-            bus.publish(ApiEvent(Topic.SERVER_STATUS, buildJsonObject {
-                put("status", "started")
-                put("version", server.minecraftVersion)
-            }))
+            bus.publish(api.boot.event("started") { put("version", server.minecraftVersion) })
             scope.launch { scripts.loadSaved() }
         })
     }
@@ -178,7 +185,7 @@ class WorldApiPlugin : JavaPlugin() {
         plan = null
         metrics?.close()
         metrics = null
-        api.bus.publish(ApiEvent(Topic.SERVER_STATUS, buildJsonObject { put("status", if (server.isStopping) "stopping" else "plugin_disabled") }))
+        if (server.isStopping) api.stopping() else api.bus.publish(api.boot.event("plugin_disabled"))
         server.onlinePlayers.forEach { api.history.closeSession(it.uniqueId.toString(), Instant.now()) }
         api.scripts.unloadAll()
         WorldApiExpansions.bind(null)

@@ -11,14 +11,12 @@ import com.mairwunnx.worldapi.core.ConsoleAppender
 import com.mairwunnx.worldapi.core.ModApi
 import com.mairwunnx.worldapi.core.ModMainThread
 import com.mairwunnx.worldapi.core.TickRate
-import com.mairwunnx.worldapi.events.ApiEvent
 import com.mairwunnx.worldapi.events.EventBus
 import com.mairwunnx.worldapi.events.ModEvents
 import com.mairwunnx.worldapi.events.ModSampler
 import com.mairwunnx.worldapi.events.ModSnapshots
 import com.mairwunnx.worldapi.events.Whispers
 import com.mairwunnx.worldapi.events.Windows
-import com.mairwunnx.worldapi.events.Topic
 import com.mairwunnx.worldapi.events.Vanished
 import com.mairwunnx.worldapi.expansion.WorldApiExpansions
 import com.mairwunnx.worldapi.expansion.v2.Registry
@@ -45,7 +43,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.minecraft.server.MinecraftServer
 import net.minecraft.world.level.storage.LevelResource
@@ -79,7 +76,7 @@ class Runtime private constructor(
     private val windows = Windows(api.bus) { config.get().websocket.blockWindowSeconds }
 
     /** The game's moments as WorldAPI events; [Hooks] hands them in. */
-    val events = ModEvents(server, loader, api.bus, api.history, api.experience, api.tamed, windows, api.vanished, { config.get().events.chat }, Whispers { config.get().events })
+    val events = ModEvents(server, loader, api.bus, api.history, api.experience, api.tamed, windows, api.vanished, { config.get().events.chat }, Whispers { config.get().events }, api.boot)
 
     /** State without events of its own, polled every tick. */
     val sampler = ModSampler(api, events, config::get)
@@ -107,6 +104,8 @@ class Runtime private constructor(
     private var ticks = 0L
 
     private fun start() {
+        // The loaders start WorldAPI once the server has loaded: SERVER_STARTED on Fabric, ServerStartedEvent on NeoForge.
+        api.ready()
         stopConsole = try {
             ConsoleAppender.install(api.console)
         } catch (error: Throwable) {
@@ -139,10 +138,7 @@ class Runtime private constructor(
         }
         seedExperience()
         seedPets()
-        api.bus.publish(ApiEvent(Topic.SERVER_STATUS, buildJsonObject {
-            put("status", "started")
-            put("version", server.serverVersion)
-        }))
+        api.bus.publish(api.boot.event("started") { put("version", server.serverVersion) })
     }
 
     /**
@@ -273,7 +269,7 @@ class Runtime private constructor(
     }
 
     fun stop() {
-        api.bus.publish(ApiEvent(Topic.SERVER_STATUS, buildJsonObject { put("status", "stopping") }))
+        api.stopping()
         server.playerList.players.forEach { api.history.closeSession(it.uuid.toString(), Instant.now()) }
         WorldApiExpansions.bind(null)
         Registry.bind(null)

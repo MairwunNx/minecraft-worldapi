@@ -1,5 +1,6 @@
 package com.mairwunnx.worldapi.events
 
+import com.mairwunnx.worldapi.core.Boot
 import com.mairwunnx.worldapi.events.Vanished
 import com.mairwunnx.worldapi.api.ApiJson
 import com.mairwunnx.worldapi.bukkit.check
@@ -78,6 +79,7 @@ class Listeners(
     private val vanished: Vanished,
     private val chatEnabled: () -> Boolean,
     private val whispers: Whispers,
+    private val boot: Boot,
 ) : Listener {
     private val server = plugin.server
     private val joinedAt = ConcurrentHashMap<UUID, Long>()
@@ -439,7 +441,7 @@ class Listeners(
         val now = System.currentTimeMillis()
         if (now - lastSave < 5_000) return
         lastSave = now
-        if (bus.interest(Topic.SERVER_STATUS)) bus.stream(ApiEvent(Topic.SERVER_STATUS, buildJsonObject { put("status", "saved") }))
+        if (bus.interest(Topic.SERVER_STATUS)) bus.stream(boot.event("saved"))
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

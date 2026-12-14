@@ -21,6 +21,7 @@ import com.mairwunnx.worldapi.stats.Tamed
 import com.mairwunnx.worldapi.store.History
 import com.mairwunnx.worldapi.tokens.TokenStore
 import com.mairwunnx.worldapi.webhooks.Addresses
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -55,6 +56,26 @@ abstract class WorldApi(
     val webhooks: com.mairwunnx.worldapi.webhooks.Webhooks,
 ) {
     val config: WorldApiConfig get() = configRef.get()
+
+    /** This run of the server: its id and phase, for clients that wait out a restart. */
+    val boot = Boot()
+
+    /** The log the server writes from its start, which GET /server/startup reads. */
+    open val latestLog: Path get() = files.root.resolve("logs").resolve("latest.log")
+
+    /** The server loaded: `running` from now on, with the log's length kept for the startup report. */
+    fun ready(): Boolean = boot.ready { Files.size(latestLog) }
+
+    /** The server goes down: `stopping` from now on, and `server.status` says so once. */
+    fun stopping() {
+        if (boot.stopping()) bus.publish(boot.event("stopping"))
+    }
+
+    /** Whether this is the server under a singleplayer world. */
+    open val integrated: Boolean get() = false
+
+    /** Plugins that are installed but not enabled; any thread, since the server thread may still be loading. */
+    open fun notEnabled(): List<String> = emptyList()
 
     /** Downloads for POST /files/fetch, by config.yml's files.fetch; tests swap it for one that reaches a local server. */
     var fetcher = Fetcher({ url -> config.files.fetch.let { Addresses.refusal(url, it.httpsOnly, it.privateAddresses) } })

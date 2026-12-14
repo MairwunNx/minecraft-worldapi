@@ -20,6 +20,7 @@ import com.mairwunnx.worldapi.routes.scriptRoutes
 import com.mairwunnx.worldapi.routes.searchRoutes
 import com.mairwunnx.worldapi.routes.serverRoutes
 import com.mairwunnx.worldapi.routes.shellRoutes
+import com.mairwunnx.worldapi.routes.startupRoutes
 import com.mairwunnx.worldapi.routes.statsRoutes
 import com.mairwunnx.worldapi.routes.worldEffectRoutes
 import com.mairwunnx.worldapi.routes.worldInfoRoutes
@@ -27,6 +28,6 @@ import com.mairwunnx.worldapi.routes.worldRoutes
 
 /** Every REST endpoint, in the order the OpenAPI document lists their groups. */
 object Routes {
-    val all = serverRoutes + shellRoutes + accessRoutes + worldRoutes + worldInfoRoutes + searchRoutes + blockRoutes + containerRoutes + changeRoutes + undoRoutes + entityRoutes + worldEffectRoutes +
+    val all = serverRoutes + startupRoutes + shellRoutes + accessRoutes + worldRoutes + worldInfoRoutes + searchRoutes + blockRoutes + containerRoutes + changeRoutes + undoRoutes + entityRoutes + worldEffectRoutes +
         playerRoutes + inventoryRoutes + playerDataRoutes + statsRoutes + recipeRoutes + registryRoutes + eventRoutes + fileRoutes + manageRoutes + webhookRoutes + scriptRoutes + extensionRoutes
 }

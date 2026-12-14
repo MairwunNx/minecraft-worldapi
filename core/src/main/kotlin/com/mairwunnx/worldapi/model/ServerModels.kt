@@ -17,6 +17,12 @@ data class ServerInfo(
     val maxPlayers: Int,
     val onlinePlayers: Int,
     val startedAt: String,
+    /** New each time the server starts: a client that saw another one before knows the server restarted since. */
+    val bootId: String,
+    /** `starting` while the server loads, `running` once it has, `stopping` once a restart's countdown ends or the stop begins. Outside `running`, lists are empty and counts 0. */
+    val phase: Phase,
+    /** When the server finished loading; absent while it starts. */
+    val readyAt: String? = null,
     val uptimeSeconds: Long,
     val defaultGameMode: String,
     val difficulty: String,
@@ -53,6 +59,16 @@ data class ServerInfo(
     /** Whether a singleplayer game is paused, so nothing ticks; always false on a dedicated server. */
     val paused: Boolean = false,
 )
+
+/** How far along this run of the server is. */
+@Serializable
+enum class Phase {
+    @SerialName("starting") STARTING,
+    @SerialName("running") RUNNING,
+    @SerialName("stopping") STOPPING;
+
+    val id get() = name.lowercase()
+}
 
 @Serializable
 data class Performance(
@@ -113,6 +129,48 @@ data class RestartStatus(
     val cancelled: Boolean? = null,
     /** `restart` or `stop`; one shutdown is pending at a time, and scheduling either replaces it. */
     val kind: String? = null,
+    /** This run's id, as `GET /server` has it: once the server answers with another one, it restarted. */
+    val bootId: String? = null,
+)
+
+/** How this run of the server loaded, from GET /server/startup. */
+@Serializable
+data class StartupReport(
+    val bootId: String,
+    val phase: Phase,
+    /** When the Java process started. */
+    val startedAt: String,
+    /** When the server finished loading; absent while it starts. */
+    val readyAt: String? = null,
+    /** From startedAt to readyAt; absent while the server starts. */
+    val loadSeconds: Double? = null,
+    /** Plugins that are installed but didn't enable. Mods always load, or the server doesn't start, so it's empty on Fabric and NeoForge. */
+    val notEnabled: List<String>,
+    /** Warnings and errors logged while the server loaded, across sources. */
+    val errors: Int,
+    val warnings: Int,
+    /** Who logged them, most errors first. */
+    val sources: List<StartupSource>,
+    /** False when logs/latest.log couldn't be read, so sources is empty. */
+    val logRead: Boolean,
+)
+
+@Serializable
+data class StartupSource(
+    /** A plugin's `[Name]` at the start of the line, or the logger, such as `Minecraft`. */
+    val source: String,
+    val errors: Int,
+    val warnings: Int,
+    /** The first 5 of each, with logs:read only. Colors stripped, tokens blanked. */
+    val firstErrors: List<StartupLine>? = null,
+    val firstWarnings: List<StartupLine>? = null,
+)
+
+@Serializable
+data class StartupLine(
+    /** The time as the log wrote it, such as `19:41:25`. */
+    val at: String,
+    val message: String,
 )
 
 @Serializable

@@ -1,10 +1,12 @@
 package com.mairwunnx.worldapi.routes
 
+import com.mairwunnx.worldapi.api.ApiException
 import com.mairwunnx.worldapi.api.Scope
 import com.mairwunnx.worldapi.api.badRequest
 import com.mairwunnx.worldapi.api.integer
 import com.mairwunnx.worldapi.api.string
 import com.mairwunnx.worldapi.commands.CommandCatalog
+import com.mairwunnx.worldapi.core.Boot
 import com.mairwunnx.worldapi.core.ConsoleLog
 import com.mairwunnx.worldapi.core.SystemInfo
 import com.mairwunnx.worldapi.model.DatapackView
@@ -21,6 +23,7 @@ import com.mairwunnx.worldapi.model.Memory
 import com.mairwunnx.worldapi.model.MessageKind
 import com.mairwunnx.worldapi.model.Mspt
 import com.mairwunnx.worldapi.model.Performance
+import com.mairwunnx.worldapi.model.Phase
 import com.mairwunnx.worldapi.model.PluginInfo
 import com.mairwunnx.worldapi.model.RestartRequest
 import com.mairwunnx.worldapi.model.RestartStatus
@@ -41,9 +44,22 @@ import java.time.Instant
 import kotlin.math.round
 
 val serverRoutes = endpoints("Server", Scope.SERVER_READ) {
-    get("/server", "Server version, players, settings, and current load") {
+    get(
+        "/server", "Server version, players, settings, and current load",
+        description = "`bootId` changes each time the server starts, and `phase` says how far along it is: `starting`, `running`, or `stopping`. " +
+            "To wait out a restart, keep `bootId`, then poll until another one answers with `running`. Outside `running` the server thread is busy, " +
+            "so the answer leaves out what needs it: worlds, datapacks, and counts are empty.",
+    ) {
         val vanished = seesVanished
-        main { serverInfo(api.server, api.version, vanished) }
+        val boot = api.boot
+        if (boot.phase != Phase.RUNNING) return@get serverInfo(api.server, api.version, vanished, boot, live = false)
+        try {
+            main { serverInfo(api.server, api.version, vanished, boot) }
+        } catch (error: ApiException) {
+            // A countdown may end while the call waits for the server thread, which then shuts down.
+            if (boot.phase == Phase.RUNNING) throw error
+            serverInfo(api.server, api.version, vanished, boot, live = false)
+        }
     }
 
     get("/server/performance", "TPS, tick times, memory, CPU, and load per world, with the most common entity types") {
@@ -181,7 +197,7 @@ val serverRoutes = endpoints("Server", Scope.SERVER_READ) {
         }
 
         delete("/server/$word", "Call off a pending restart or stop", Scope.SERVER_CONTROL) {
-            RestartStatus(scheduled = false, cancelled = api.restart.cancel())
+            RestartStatus(scheduled = false, cancelled = api.restart.cancel(), bootId = api.boot.id)
         }
     }
 
@@ -200,10 +216,11 @@ internal fun times(fadeIn: Long?, stay: Long?, fadeOut: Long?): Title.Times = Ti
     Duration.ofMillis((fadeOut ?: 1_000).coerceIn(0, 60_000)),
 )
 
-private fun serverInfo(server: Server, version: String, includeVanished: Boolean): ServerInfo {
+/** Without [live], off the server thread while it loads or stops: only what reads safely from any thread, lists empty, counts 0. */
+private fun serverInfo(server: Server, version: String, includeVanished: Boolean, boot: Boot, live: Boolean = true): ServerInfo {
     val build = ServerBuildInfo.buildInfo()
     val started = ManagementFactory.getRuntimeMXBean().startTime
-    val main = server.worlds.first()
+    val main = if (live) server.worlds.first() else runCatching { server.worlds.firstOrNull() }.getOrNull()
     val tps = server.tps.map { minOf(it, 20.0).short() }
     val runtime = Runtime.getRuntime()
     return ServerInfo(
@@ -216,17 +233,20 @@ private fun serverInfo(server: Server, version: String, includeVanished: Boolean
         worldApiVersion = version,
         motd = server.motd().plain(),
         maxPlayers = server.maxPlayers,
-        onlinePlayers = server.onlinePlayers.count { includeVanished || !it.isVanished() },
+        onlinePlayers = if (live) server.onlinePlayers.count { includeVanished || !it.isVanished() } else 0,
         startedAt = Instant.ofEpochMilli(started).toString(),
+        bootId = boot.id,
+        phase = boot.phase,
+        readyAt = boot.readyAt?.toString(),
         uptimeSeconds = (System.currentTimeMillis() - started) / 1000,
         defaultGameMode = server.defaultGameMode.name.lowercase(),
-        difficulty = main.difficulty.name.lowercase(),
+        difficulty = main?.difficulty?.name?.lowercase() ?: "normal",
         hardcore = server.isHardcore,
         onlineMode = server.onlineMode,
         whitelist = server.hasWhitelist(),
         viewDistance = server.viewDistance,
         simulationDistance = server.simulationDistance,
-        worlds = server.worlds.map { it.name },
+        worlds = if (live) server.worlds.map { it.name } else emptyList(),
         currentTick = server.currentTick,
         tickRate = server.serverTickManager.tickRate,
         frozen = server.serverTickManager.isFrozen,
@@ -236,9 +256,9 @@ private fun serverInfo(server: Server, version: String, includeVanished: Boolean
         mspt = server.averageTickTime.short(),
         memoryUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / MIB,
         memoryMaxMb = runtime.maxMemory() / MIB,
-        loadedChunks = server.worlds.sumOf { it.chunkCount },
-        entities = server.worlds.sumOf { it.entityCount },
-        datapacks = server.datapackManager.packs.sortedBy { it.name }.map {
+        loadedChunks = if (live) server.worlds.sumOf { it.chunkCount } else 0,
+        entities = if (live) server.worlds.sumOf { it.entityCount } else 0,
+        datapacks = if (!live) emptyList() else server.datapackManager.packs.sortedBy { it.name }.map {
             DatapackView(it.name, it.title.plain(), it.description.plain().takeIf(String::isNotBlank), it.isEnabled, it.isRequired, it.source.toString().lowercase())
         },
     )
