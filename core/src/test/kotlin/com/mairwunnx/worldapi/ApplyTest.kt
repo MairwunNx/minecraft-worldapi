@@ -69,5 +69,11 @@ class ApplyTest {
         assertEquals(ApplyHow.RESTART, mods("server.properties")!!.how)
         assertEquals(ApplyHow.RESTART, mods("mods/lithium.jar")!!.how)
         assertNull(mods("mods/notes/readme.txt"))
+        // A mod's config needs its reload command when Brigadier's usage shows one.
+        val chunky = mapOf("chunky" to listOf("config/chunky"), "quiet" to listOf("config/quiet.json"))
+        val tree = listOf(CommandInfo("chunky", source = "chunky", usage = "/chunky (cancel|reload|start)"), CommandInfo("quiet", source = "quiet", usage = "/quiet"))
+        assertEquals("chunky reload", Apply.mods("config/chunky/config.json", false, chunky, tree)!!.command)
+        assertEquals(ApplyHow.RESTART, Apply.mods("config/quiet.json", false, chunky, tree)!!.how)
+        assertEquals(ApplyHow.NONE, Apply.mods("config/chunky/config.json", true, chunky, tree)!!.how)
     }
 }

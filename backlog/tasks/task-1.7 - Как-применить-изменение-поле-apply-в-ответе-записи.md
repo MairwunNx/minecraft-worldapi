@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T16:41:34Z'
-updated_date: '2026-12-14T18:09:58Z'
+updated_date: '2026-12-14T18:12:00Z'
 labels:
   - files
   - server
@@ -37,6 +37,7 @@ ordinal: 1700
 - [x] #2 Запись в datapacks отвечает apply command minecraft:reload, запись ops.json — apply none
 - [x] #3 На NeoForge конфиги, которые мод перечитывает сам, отвечают apply none, это проверено по коду NeoForge
 - [x] #4 Тесты на правила, вики и CHANGELOG.md обновлены
+- [x] #5 На модах конфиг мода с reload-командой отвечает apply command с этой командой
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -48,6 +49,8 @@ ordinal: 1700
 4. FileRoutes.save/applyList: apply в ответе, и для dryRun тоже; note короче, для непокрытого.
 5. Тесты: ApplyTest в core, FileRoutesTest на Paper; WORLDAPI_UPDATE_OPENAPI=1 ./gradlew test; локальный Paper (плагин с reload) и NeoForge (neoforge-local.toml → none).
 6. Вики API-Files, CHANGELOG.md, minecraft-mcp — не в этой задаче.
+
+7. По решению владельца: reload-команда мода на Fabric и NeoForge, как у плагинов Paper.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -59,6 +62,8 @@ ordinal: 1700
 - apply не приходит, когда правило не знает файл; note тогда — короткий configNote платформы, иначе «Saved.».
 - Проверено на локальных серверах: Paper 26.3-277 с Plan — server.properties и paper-global restart, plugins/Plan/** → command «plan reload» (выполнилась), world/datapacks → minecraft:reload (выполнилась), ops.json none, plugins/*.jar restart. NeoForge 26.3.0.119 — запись config/neoforge-local.toml отвечает none, и в debug.log «Config file neoforge-local.toml changed, re-loading»; fml.toml и server.properties restart. Fabric — config/** и mods/*.jar restart, datapacks command, списки none.
 - MCP (minecraft-mcp) новое поле пока не описывает: npm run generate там — отдельно.
+
+- Решение владельца (2026-12-14): на модах искать reload-команду мода так же, как у плагинов Paper. Конфиг сопоставляется моду по id (config/<id>, <id>.*, <id>-*), команды — по source в каталоге. Порядок: конфиг, который NeoForge перечитывает сам → none; reload-команда мода → command; иначе restart. Проверено на Fabric с Chunky: config/chunky/config.json → command «chunky reload», команда выполнилась («Successfully reloaded configuration»).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

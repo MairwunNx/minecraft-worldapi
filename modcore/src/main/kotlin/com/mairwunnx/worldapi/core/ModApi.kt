@@ -107,11 +107,16 @@ class ModApi(
 
     override val configNote = "Saved. No rule here knows who reads this file: restart if the change doesn't show."
 
-    /** The mods' rules, with the configs the loader reads again by itself. */
+    /**
+     * The mods' rules, with the configs the loader reads again by itself, and each mod's configs by its id with the
+     * commands the server knows, for a mod's reload command. Brigadier's usage already shows a command's subcommands.
+     */
     override suspend fun applyFor(file: Path, relative: String): com.mairwunnx.worldapi.model.ApplyChange? {
         super.applyFor(file, relative)?.let { return it }
         val watched = runCatching { loader.reloadsItself().map(::real).toSet() }.getOrDefault(emptySet())
-        return com.mairwunnx.worldapi.files.Apply.mods(relative, real(file) in watched)
+        val mods = runCatching { configRoots().mapValues { (_, roots) -> roots.map(files::relative) } }.getOrDefault(emptyMap())
+        val known = runCatching { main.call { commands.catalog().commands } }.getOrDefault(emptyList())
+        return com.mairwunnx.worldapi.files.Apply.mods(relative, real(file) in watched, mods, known)
     }
 
     private fun real(path: Path): Path = runCatching { path.toRealPath() }.getOrDefault(path.toAbsolutePath().normalize())
@@ -119,12 +124,18 @@ class ModApi(
     override val yaml = LineYaml
 
     override suspend fun configFolders(): Map<String, List<Path>> {
+        val names = loader.mods().associate { it.id to it.name }
+        return configRoots().mapKeys { (id, _) -> names[id] ?: id }
+    }
+
+    /** Each mod's configs by its id: what config/ holds under its id, as a folder or a file named `id.*` or `id-*`. */
+    private fun configRoots(): Map<String, List<Path>> {
         val config = loader.config
         return loader.mods().associate { mod ->
             val roots = runCatching {
                 Files.list(config).use { stream -> stream.filter { it.name == mod.id || it.name.startsWith("${mod.id}.") || it.name.startsWith("${mod.id}-") }.toList() }
             }.getOrDefault(emptyList())
-            mod.name to roots
+            mod.id to roots
         }
     }
 

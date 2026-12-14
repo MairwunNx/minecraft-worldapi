@@ -63,13 +63,18 @@ object Apply {
     private val PAPER_WORLD = Regex("[^/]+/paper-world\\.yml")
 
     /**
-     * The mods' rules: what the loader reads again by itself when the file changes ([reloadsItself]) needs nothing;
-     * server.properties, the other configs, and mod jars need a restart.
+     * The mods' rules: what the loader reads again by itself when the file changes ([reloadsItself]) needs nothing; a
+     * mod's config needs the mod's reload command when [commands] show one, as a plugin's does on Paper; server.properties,
+     * the other configs, and mod jars need a restart. [mods] maps each mod's id, which its commands name as their source,
+     * to its configs, relative to the server folder.
      */
-    fun mods(relative: String, reloadsItself: Boolean): ApplyChange? {
+    fun mods(relative: String, reloadsItself: Boolean, mods: Map<String, List<String>> = emptyMap(), commands: List<CommandInfo> = emptyList()): ApplyChange? {
         if (reloadsItself) return none("The mod loader reads this config again when the file changes; a value its mod marks as needing a restart still needs one.")
         val lower = relative.lowercase()
         if (lower == "server.properties") return restart("The server reads server.properties at start.")
+        val owner = owner(relative, mods)
+        val reload = owner?.let { reloadCommand(commands, it) }
+        if (reload != null) return command(reload, "$owner reads its config at start and on /$reload.")
         if (lower.startsWith("config/")) return restart("A mod reads its config at start.")
         if (lower.startsWith("mods/") && lower.count { it == '/' } == 1 && lower.endsWith(".jar")) return restart("The loader loads mods at start.")
         return null
