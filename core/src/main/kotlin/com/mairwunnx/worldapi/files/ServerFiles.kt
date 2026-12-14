@@ -7,8 +7,10 @@ import com.mairwunnx.worldapi.api.notFound
 import io.ktor.http.HttpStatusCode
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
@@ -25,9 +27,12 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.HexFormat
+import java.util.UUID
 import java.util.zip.Deflater
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.io.path.extension
 import kotlin.io.path.fileSize
@@ -677,6 +682,171 @@ class ServerFiles(
         Files.walk(path).use { it.toList() }.asReversed().forEach { Files.deleteIfExists(it) }
     }
 
+    // ---- Uploading ----
+
+    /** A file received whole: its SHA-256, its size, and its bytes when it's small enough to look at as text. */
+    class Received(val sha256: String, val size: Long, val head: ByteArray?)
+
+    /** What [place] or [extract] did. [replaced] lists files that were there before, [backups] where the text of those went. */
+    class Placed(val files: Int, val folders: Int, val bytes: Long, val created: Boolean, val replaced: List<String>, val backups: List<String>, val paths: List<String>)
+
+    /** A temporary file's name beside [path], unique per call, so two uploads to one place never share it. */
+    fun temporary(path: Path, suffix: String = "upload"): Path =
+        path.resolveSibling(".${path.name}.${UUID.randomUUID().toString().take(8)}.worldapi.$suffix")
+
+    /** Where a zip waits while WorldAPI checks it, inside its own folder, so a dry run leaves nothing in the server folder. */
+    fun spoolFolder(): Path = backups.parent.resolve("cache/uploads").also { Files.createDirectories(it) }
+
+    /**
+     * Puts the received file [from] at [to] in one step, replacing what's there: a binary file goes without a copy.
+     * Checks [expectedSha256] against the file there now, again under the lock, as [write] does.
+     */
+    @Synchronized
+    fun place(from: Path, to: Path, expectedSha256: String?, createFolders: Boolean, worlds: List<Path>): Placed {
+        val created = check(to, expectedSha256, createFolders)
+        if (!created) requireFree(to, worlds)
+        if (created && createFolders) mkdir(to.parent)
+        val size = Files.size(from)
+        try {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING)
+        }
+        return Placed(1, 0, size, created, if (created) emptyList() else listOf(relative(to)), emptyList(), listOf(relative(to)))
+    }
+
+    /** One file of a zip and where it goes. */
+    private class Unpacked(val entry: ZipEntry, val target: Path)
+
+    /**
+     * Unpacks [zip] into [folder], made when missing (with the folders on the way when [createFolders]). Every entry is checked
+     * before anything is written: its path must stay inside [folder] (no `..`, no absolute path, no drive letter: zip slip),
+     * be writable as any write's path is, and pass [guard], which the routes use for permissions; a file there already needs
+     * [overwrite], a folder in the way never goes. At most [maxFiles] files and [maxBytes] unpacked, counted as they come out
+     * too, since a zip may claim sizes it doesn't keep. The files unpack beside [folder] first: a new folder then appears in one
+     * step, and in one that exists each file replaces its old version at once, the text of a replaced one up to [maxBackupBytes]
+     * going to the backups. [text] sees each config of up to [maxBackupBytes] before anything is written, to check its syntax.
+     * A dry run checks it all and writes nothing.
+     */
+    @Synchronized
+    fun extract(
+        zip: Path, folder: Path, overwrite: Boolean, createFolders: Boolean, dryRun: Boolean, worlds: List<Path>,
+        keep: Int, maxBackupBytes: Long, maxBytes: Long, maxFiles: Int, guard: (Path) -> Unit, text: (Path, String) -> Unit,
+    ): Placed {
+        if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(folder)) conflict("file_exists", "${relative(folder)} is a file; extract unpacks into a folder")
+        readOnlyReason(folder)?.let { forbidden("${relative(folder)} can't be written: ${it.replaceFirstChar(Char::lowercase)}") }
+        val made = !Files.isDirectory(folder)
+        if (made && !folder.parent.isDirectory()) {
+            if (!createFolders) badRequest("The folder ${relative(folder.parent)} doesn't exist; send createFolders=true to make it", "folder_not_found")
+            generateSequence(folder.parent) { it.parent }.takeWhile { !Files.exists(it, LinkOption.NOFOLLOW_LINKS) }.firstOrNull { readOnlyReason(it) != null }
+                ?.let { forbidden("${relative(it)} can't be made: ${readOnlyReason(it)!!.replaceFirstChar(Char::lowercase)}") }
+            generateSequence(folder.parent) { it.parent }.firstOrNull { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }?.takeIf { !it.isDirectory() }
+                ?.let { conflict("file_exists", "${relative(it)} is a file, so no folder can go there") }
+        }
+        val archive = try {
+            ZipFile(zip.toFile())
+        } catch (_: ZipException) {
+            badRequest("The body isn't a zip archive, so it can't be extracted", "invalid_zip")
+        }
+        archive.use {
+            val files = ArrayList<Unpacked>()
+            val folders = LinkedHashSet<Path>()
+            val seen = HashSet<Path>()
+            var declared = 0L
+            for (entry in archive.entries()) {
+                val name = entry.name.replace('\\', '/')
+                val parts = name.split('/').filter { it.isNotEmpty() && it != "." }
+                // macOS adds these to every zip it makes; they're no part of what was packed.
+                if (parts.firstOrNull() == "__MACOSX" || parts.lastOrNull() == ".DS_Store") continue
+                if (name.startsWith("/") || '\u0000' in name || parts.any { it == ".." } || parts.firstOrNull()?.matches(DRIVE) == true) {
+                    badRequest("The zip's entry ${entry.name} would land outside ${relative(folder).ifEmpty { "the server folder" }}; nothing was extracted", "unsafe_entry")
+                }
+                if (parts.isEmpty()) continue
+                val target = folder.resolve(parts.joinToString("/")).normalize()
+                if (!target.startsWith(folder) || target == folder) badRequest("The zip's entry ${entry.name} would land outside ${relative(folder)}; nothing was extracted", "unsafe_entry")
+                // The same checks as any write: links out of the server folder, WorldAPI's own folders, files.hidden.
+                resolve(relative(target), Access.WRITE)
+                readOnlyReason(target)?.let { forbidden("The zip's entry ${entry.name} can't be written to ${relative(target)}: ${it.replaceFirstChar(Char::lowercase)}") }
+                if (!seen.add(target)) badRequest("The zip holds ${entry.name} twice", "invalid_zip")
+                generateSequence(target.parent) { it.parent }.takeWhile { it != folder }.forEach { folders.add(it) }
+                if (entry.isDirectory) { folders.add(target); continue }
+                guard(target)
+                files += Unpacked(entry, target)
+                if (files.size > maxFiles) throw ApiException(HttpStatusCode.PayloadTooLarge, "too_large", "The zip holds more than $maxFiles files (limits.maxExtractFiles)")
+                if (entry.size > 0) declared += entry.size
+                if (declared > maxBytes) throw ApiException(HttpStatusCode.PayloadTooLarge, "too_large", "The zip unpacks to more than ${size(maxBytes)} (limits.maxExtractBytes)")
+            }
+            if (files.isEmpty()) badRequest("The zip holds no files", "invalid_zip")
+            files.firstOrNull { it.target in folders }?.let { badRequest("The zip holds ${it.entry.name} as a file and a folder", "invalid_zip") }
+            val existing = files.filter { Files.exists(it.target, LinkOption.NOFOLLOW_LINKS) }
+            existing.firstOrNull { Files.isDirectory(it.target, LinkOption.NOFOLLOW_LINKS) }?.let { conflict("file_exists", "${relative(it.target)} is a folder already, so the zip's file can't go there") }
+            folders.firstOrNull { Files.exists(it, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(it) }?.let { conflict("file_exists", "${relative(it)} is a file, so the zip's folder can't go there") }
+            existing.forEach { requireFree(it.target, worlds) }
+            if (existing.isNotEmpty() && !overwrite) {
+                val names = existing.take(5).joinToString { relative(it.target) } + if (existing.size > 5) " and ${existing.size - 5} more" else ""
+                conflict("file_exists", "${existing.size} of the zip's files exist already ($names); send overwrite=true to replace them")
+            }
+            for (file in files) {
+                if (Syntax.format(file.target.name) == null || file.entry.size !in 0..maxBackupBytes) continue
+                val bytes = archive.getInputStream(file.entry).use { it.readNBytes(maxBackupBytes.toInt() + 1) }
+                text(file.target, String(bytes, StandardCharsets.UTF_8))
+            }
+            val replaced = existing.map { relative(it.target) }
+            val paths = files.map { relative(it.target) }
+            if (dryRun) return Placed(files.size, folders.count { !Files.isDirectory(it) } + if (made) 1 else 0, declared, made, replaced, emptyList(), paths)
+            if (made) mkdir(folder.parent)
+            val staging = temporary(folder, "tmp")
+            var bytes = 0L
+            try {
+                Files.createDirectories(staging)
+                val buffer = ByteArray(65_536)
+                for (file in files) {
+                    val target = staging.resolve(folder.relativize(file.target).toString())
+                    Files.createDirectories(target.parent)
+                    archive.getInputStream(file.entry).use { input ->
+                        Files.newOutputStream(target).use { output ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                bytes += read
+                                if (bytes > maxBytes) throw ApiException(HttpStatusCode.PayloadTooLarge, "too_large", "The zip unpacks to more than ${size(maxBytes)} (limits.maxExtractBytes); nothing was extracted")
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    file.entry.lastModifiedTime?.let { runCatching { Files.setLastModifiedTime(target, it) } }
+                }
+                folders.forEach { Files.createDirectories(staging.resolve(folder.relativize(it).toString())) }
+                if (made) {
+                    try {
+                        Files.move(staging, folder, StandardCopyOption.ATOMIC_MOVE)
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(staging, folder)
+                    }
+                    return Placed(files.size, folders.size + 1, bytes, true, emptyList(), emptyList(), paths)
+                }
+                var madeFolders = 0
+                folders.sortedBy { it.nameCount }.forEach { if (!Files.isDirectory(it)) { Files.createDirectories(it); madeFolders++ } }
+                val kept = ArrayList<String>()
+                for (file in files) {
+                    val target = file.target
+                    if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) <= maxBackupBytes && !binary(target)) {
+                        kept += backups.parent.relativize(backup(target, keep)).toString().replace('\\', '/')
+                    }
+                    val staged = staging.resolve(folder.relativize(target).toString())
+                    try {
+                        Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING)
+                    }
+                }
+                return Placed(files.size, madeFolders, bytes, false, replaced, kept, paths)
+            } finally {
+                runCatching { deleteTree(staging) }
+            }
+        }
+    }
+
     // ---- Downloading ----
 
     /** A file or folder bound for an archive, by [name] relative to the server folder. */
@@ -1033,6 +1203,48 @@ class ServerFiles(
         }
 
         private val STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC)
+
+        /** A Windows drive, as the first part of a zip entry's path. */
+        private val DRIVE = Regex("[A-Za-z]:")
+
+        /**
+         * Reads [input] to its end into [target] (none for a dry run), at most [maxBytes], and counts its SHA-256 on the way.
+         * Keeps the bytes too when there are at most [keep], so a small file can go on as text. Over [maxBytes] it answers 413
+         * too_large and deletes what it wrote; [what] names the limit.
+         */
+        fun receive(input: InputStream, target: Path?, maxBytes: Long, keep: Int, what: String): Received {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val head = ByteArrayOutputStream()
+            var count = 0L
+            val buffer = ByteArray(65_536)
+            val output = target?.let { Files.newOutputStream(it) }
+            try {
+                output.use {
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        count += read
+                        if (count > maxBytes) throw ApiException(HttpStatusCode.PayloadTooLarge, "too_large", "The file is larger than ${size(maxBytes)} ($what)")
+                        digest.update(buffer, 0, read)
+                        if (count <= keep) head.write(buffer, 0, read)
+                        output?.write(buffer, 0, read)
+                    }
+                }
+            } catch (error: Throwable) {
+                target?.let { runCatching { Files.deleteIfExists(it) } }
+                throw error
+            }
+            return Received(HexFormat.of().formatHex(digest.digest()), count, if (count <= keep) head.toByteArray() else null)
+        }
+
+        /** [bytes] as text when they are text: valid UTF-8 without a NUL, as /files/read tells text from binaries. Null otherwise. */
+        fun text(bytes: ByteArray): String? {
+            if (bytes.any { it == 0.toByte() }) return null
+            return runCatching {
+                StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes)).toString()
+            }.getOrNull()
+        }
 
         private fun forbidden(message: String): Nothing = throw ApiException(HttpStatusCode.Forbidden, "file_denied", message)
     }

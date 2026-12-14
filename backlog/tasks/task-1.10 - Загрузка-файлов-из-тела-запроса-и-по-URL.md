@@ -1,9 +1,11 @@
 ---
 id: TASK-1.10
 title: 'Загрузка файлов: из тела запроса и по URL'
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-14T16:41:34Z'
+updated_date: '2026-12-14T19:13:49Z'
 labels:
   - files
   - security
@@ -35,9 +37,36 @@ ordinal: 2000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 PUT /files/upload кладёт бинарный файл атомарно и не заменяет существующий без overwrite
-- [ ] #2 extract=true распаковывает zip с проверкой каждого пути и защитой от zip slip
-- [ ] #3 POST /files/fetch скачивает по https, отказывает во внутренних адресах и в редиректах на них, сверяет sha256
-- [ ] #4 jar без host:execute не загружается ни upload, ни fetch
-- [ ] #5 Тесты (zip slip, внутренние адреса, лимиты), вики и CHANGELOG.md обновлены
+- [x] #1 PUT /files/upload кладёт бинарный файл атомарно и не заменяет существующий без overwrite
+- [x] #2 extract=true распаковывает zip с проверкой каждого пути и защитой от zip slip
+- [x] #3 POST /files/fetch скачивает по https, отказывает во внутренних адресах и в редиректах на них, сверяет sha256
+- [x] #4 jar без host:execute не загружается ни upload, ни fetch
+- [x] #5 Тесты (zip slip, внутренние адреса, лимиты), вики и CHANGELOG.md обновлены
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. DSL: upload(...) — PUT с сырым телом (consumes application/octet-stream), HttpServer не декодирует его, OpenAPI описывает requestBody как binary и ошибки 409/413.
+2. limits.maxUploadBytes (512 МиБ), maxExtractBytes (1 ГиБ), maxExtractFiles (20 000) в WorldApiConfig и config.yml.
+3. ServerFiles: приём потока во временный файл рядом с целью с подсчётом sha256 и лимитом; place() атомарно переносит бинарный файл; extract() проверяет все записи zip (zip slip, пути, readOnly, программы, списки, конфликты без overwrite, лимиты объёма и числа) до записи, распаковывает в соседнюю временную папку и ставит на место.
+4. Текстовая загрузка (без NUL, UTF-8, до limits.maxBackupBytes) идёт через save(): синтаксис с force, dryRun, бэкап старой версии, списки сервера, server:console для ops.json/permissions.yml. Бинарная — без копии.
+5. Fetcher в core: только https через Addresses.refusal, редиректы вручную (до 5), каждый проверяется заново; лимит размера (Content-Length и поток) и времени (5 минут); сверка sha256; ответ с Content-Type и конечным URL.
+6. PUT /files/upload и POST /files/fetch в FileRoutes: files:write, программы — host:execute, apply, аудит (путь, размер, sha256, URL без query).
+7. Тесты: FilesTest (zip slip, лимиты, Fetcher с локальным сервером и редиректом на внутренний адрес), FileRoutesTest (upload, overwrite, jar без host:execute, fetch на внутренний адрес).
+8. openapi.json, вики API-Files и Configuration, CHANGELOG.md; проверка на Paper, Fabric, NeoForge.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Сделано: DSL эндпоинтов получил upload() — PUT с сырым телом (Endpoint.consumes), тело читается потоком мимо http.maxBodyBytes, OpenAPI описывает его как binary. ServerFiles: receive (sha256 и лимит на лету), place (атомарный перенос), extract (все записи проверяются до записи: zip slip, абсолютные пути и буквы дисков, readOnly/hidden/папка WorldAPI, программы и server:console через guard, конфликты без overwrite, лимиты файлов и байт, считаемых и при распаковке; распаковка в соседнюю временную папку). Fetcher: только https через Addresses.refusal, до 5 редиректов вручную с проверкой каждого, 5 минут на всё, адрес в аудите и ответах без query и пароля. Текст (UTF-8 без NUL до limits.maxBackupBytes) идёт через save(): синтаксис с force, dryRun, бэкап, списки сервера.
+Решения по ходу: fetch только https, как вебхуки (Addresses.refusal), и webhooks.allowPrivateAddresses на него не действует; у fetch нет dryRun; новые limits.maxUploadBytes (512 МиБ), maxExtractBytes (1 ГиБ), maxExtractFiles (20 000). Modrinth публикует SHA-1 и SHA-512, не SHA-256 — вики говорит об этом.
+Проверка: тесты FetcherTest, FilesTest, FileRoutesTest; ./gradlew build с игровыми тестами на обоих загрузчиках; живые Paper, Fabric и NeoForge 26.3: загрузка png и jar (apply restart), 409 без overwrite, датапак через extract (apply minecraft:reload), zip slip — 400 без файлов снаружи, fetch на 127.0.0.1 и http — address_refused, имя, резолвящееся в частную сеть, — тоже, загрузка с GitHub через редирект на release-assets — 200.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+PUT /files/upload кладёт файл из тела запроса (до limits.maxUploadBytes, 512 МиБ): текст проходит проверку синтаксиса, dryRun и бэкап как /files/write, бинарный файл пишется рядом и атомарно переносится, без overwrite существующий не заменяется (409). extract=true распаковывает zip в папку, проверяя каждую запись до записи (zip slip, права, лимиты limits.maxExtractFiles и maxExtractBytes). POST /files/fetch скачивает только по https, отказывает во внутренних адресах и редиректах на них, сверяет sha256, отвечает источником и Content-Type. Программы требуют host:execute и в upload, и в zip, и в fetch (до скачивания). Ответ несёт apply, аудит — путь, размер, sha256 и адрес без query. Проверено тестами, сборкой и на живых Paper, Fabric и NeoForge. Вики (API-Files, Configuration, Reverse-proxy: client_max_body_size у nginx) и CHANGELOG.md обновлены. Дальше: инструменты в minecraft-mcp и панель (TASK-1.14).
+<!-- SECTION:FINAL_SUMMARY:END -->

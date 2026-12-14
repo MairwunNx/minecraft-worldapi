@@ -217,6 +217,11 @@ limits:
   maxCopyBytes: 1073741824
   # GET /files/download sends up to this many bytes (2 GiB) at once, a file or a folder as a zip.
   maxDownloadBytes: 2147483648
+  # PUT /files/upload and POST /files/fetch take up to maxUploadBytes (512 MiB) at once. A zip they
+  # unpack with extract may hold up to maxExtractFiles files and maxExtractBytes (1 GiB) unpacked.
+  maxUploadBytes: 536870912
+  maxExtractBytes: 1073741824
+  maxExtractFiles: 20000
 
 files:
   # /files and the admin panel's Files page reach every file in the server folder but

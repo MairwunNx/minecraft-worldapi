@@ -10,6 +10,8 @@ import io.ktor.http.HttpStatusCode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -652,5 +654,90 @@ class FilesTest {
         assertContains(many.message, "more than 2 files")
         assertEquals(413, status { files.pack(listOf(root.resolve("pack")), Glob("*.txt"), 14) })
         assertEquals(listOf("pack/b.txt"), files.pack(listOf(root.resolve("pack"), root.resolve("pack/b.txt")), Glob("b.*"), 100).entries.map { it.name })
+    }
+
+    private fun zip(vararg entries: Pair<String, String>): Path = Files.createTempFile("upload", ".zip").also { zip ->
+        ZipOutputStream(Files.newOutputStream(zip)).use { out ->
+            for ((name, text) in entries) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(text.toByteArray())
+                out.closeEntry()
+            }
+        }
+    }
+
+    private fun extract(
+        zip: Path, folder: String, overwrite: Boolean = false, dryRun: Boolean = false, maxBytes: Long = 1_000_000, maxFiles: Int = 100,
+        guard: (Path) -> Unit = {},
+    ) = files.extract(zip, files.resolve(folder, Access.WRITE), overwrite, true, dryRun, emptyList(), 10, 8_388_608, maxBytes, maxFiles, guard) { _, _ -> }
+
+    @Test
+    fun `a zip unpacks whole into a new folder`() {
+        val done = extract(zip("pack.mcmeta" to "{}", "data/x/function/a.mcfunction" to "say hi", "data/x/tags/" to ""), "world/datapacks/x")
+        assertTrue(done.created)
+        assertEquals(2, done.files)
+        assertEquals(listOf("world/datapacks/x/data/x/function/a.mcfunction", "world/datapacks/x/pack.mcmeta"), done.paths.sorted())
+        assertEquals("say hi", root.resolve("world/datapacks/x/data/x/function/a.mcfunction").readText())
+        assertTrue(Files.isDirectory(root.resolve("world/datapacks/x/data/x/tags")))
+        // Nothing temporary stays behind.
+        assertEquals(listOf("x"), Files.list(root.resolve("world/datapacks")).use { it.toList() }.map { it.fileName.toString() })
+    }
+
+    @Test
+    fun `zip slip, absolute paths, and drive letters are refused before anything is written`() {
+        for (evil in listOf("../evil.txt", "a/../../evil.txt", "/etc/evil.txt", "C:/evil.txt", "a\\..\\..\\evil.txt")) {
+            val refused = assertFailsWith<ApiException>(evil) { extract(zip("good.txt" to "ok", evil to "pwned"), "pack") }
+            assertEquals("unsafe_entry", refused.code, evil)
+            assertFalse(Files.exists(root.resolve("pack")), evil)
+            assertFalse(Files.exists(root.resolve("evil.txt")), evil)
+        }
+    }
+
+    @Test
+    fun `a zip can't reach WorldAPI's folder, hidden files, or logs`() {
+        assertEquals(403, status { extract(zip("WorldAPI/tokens.yml" to "x"), "plugins") })
+        assertEquals(403, status { extract(zip("latest.log" to "x"), "logs") })
+        assertFalse(Files.exists(own.resolve("tokens.yml")))
+    }
+
+    @Test
+    fun `files in the way need overwrite, and the replaced text goes to the backups`() {
+        root.resolve("conf").createDirectories().resolve("a.yml").writeText("a: 1")
+        val refused = assertFailsWith<ApiException> { extract(zip("a.yml" to "a: 2", "b.yml" to "b: 1"), "conf") }
+        assertEquals("file_exists", refused.code)
+        assertFalse(Files.exists(root.resolve("conf/b.yml")))
+        val done = extract(zip("a.yml" to "a: 2", "b.yml" to "b: 1"), "conf", overwrite = true)
+        assertEquals(listOf("conf/a.yml"), done.replaced)
+        assertEquals(1, done.backups.size)
+        assertEquals("a: 2", root.resolve("conf/a.yml").readText())
+        assertEquals("a: 1", Files.readString(own.resolve(done.backups.single())))
+    }
+
+    @Test
+    fun `a zip over its limits unpacks nothing`() {
+        val many = zip(*(1..5).map { "f$it.txt" to "x" }.toTypedArray())
+        assertEquals(413, status { extract(many, "many", maxFiles = 4) })
+        assertFalse(Files.exists(root.resolve("many")))
+        val big = zip("big.txt" to "x".repeat(10_000))
+        assertEquals(413, status { extract(big, "big", maxBytes = 1_000) })
+        assertFalse(Files.exists(root.resolve("big")))
+    }
+
+    @Test
+    fun `a dry run checks the zip and writes nothing, and the guard sees every file`() {
+        val seen = ArrayList<String>()
+        val done = extract(zip("a.txt" to "a", "sub/b.jar" to "b"), "dry", dryRun = true, guard = { seen += files.relative(it) })
+        assertEquals(2, done.files)
+        assertEquals(listOf("dry/a.txt", "dry/sub/b.jar"), seen)
+        assertFalse(Files.exists(root.resolve("dry")))
+        val denied = assertFailsWith<ApiException> { extract(zip("a.txt" to "a", "sub/b.jar" to "b"), "dry", guard = { if (files.program(it)) throw ApiException(HttpStatusCode.Forbidden, "missing_scope", "host:execute") }) }
+        assertEquals("missing_scope", denied.code)
+        assertFalse(Files.exists(root.resolve("dry")))
+    }
+
+    @Test
+    fun `a body that isn't a zip says so`() {
+        val notZip = Files.createTempFile("upload", ".zip").apply { writeText("plain text") }
+        assertEquals("invalid_zip", assertFailsWith<ApiException> { extract(notZip, "x") }.code)
     }
 }

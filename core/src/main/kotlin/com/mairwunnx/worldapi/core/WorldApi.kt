@@ -10,6 +10,7 @@ import com.mairwunnx.worldapi.events.Topic
 import com.mairwunnx.worldapi.events.Vanished
 import com.mairwunnx.worldapi.extensions.Extensions
 import com.mairwunnx.worldapi.files.ConfigValues
+import com.mairwunnx.worldapi.files.Fetcher
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.model.ApplyChange
 import com.mairwunnx.worldapi.model.LogLine
@@ -53,6 +54,9 @@ abstract class WorldApi(
     val webhooks: com.mairwunnx.worldapi.webhooks.Webhooks,
 ) {
     val config: WorldApiConfig get() = configRef.get()
+
+    /** Downloads for POST /files/fetch; tests swap it for one that reaches a local server. */
+    var fetcher = Fetcher()
 
     /** Recent console lines, filled by the platform's log appender. */
     val console = ConsoleLog({ config.limits.consoleLines }, { config.auth.tokens.map { it.token } }).also { log ->

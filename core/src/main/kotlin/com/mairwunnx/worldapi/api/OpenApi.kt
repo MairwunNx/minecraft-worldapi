@@ -111,6 +111,12 @@ class OpenApi(private val title: String, private val version: String) {
             }
         }
         if (parameters.isNotEmpty()) put("parameters", JsonArray(parameters))
+        endpoint.consumes?.let { type ->
+            putJsonObject("requestBody") {
+                put("required", true)
+                putJsonObject("content") { putJsonObject(type) { putJsonObject("schema") { put("type", "string"); put("format", "binary") } } }
+            }
+        }
         endpoint.body?.let { body ->
             putJsonObject("requestBody") {
                 put("required", body.descriptor.elementsCount > 0 && (0 until body.descriptor.elementsCount).any { !body.descriptor.isElementOptional(it) })
@@ -140,6 +146,8 @@ class OpenApi(private val title: String, private val version: String) {
                 add(403 to "The token lacks the permission")
                 if (endpoint.pathParams.isNotEmpty() || endpoint.produces.isNotEmpty()) add(404 to "Not found")
                 if (endpoint.produces.isNotEmpty()) add(413 to "Larger than the server sends at once")
+                if (endpoint.consumes != null) add(409 to "A file is in the way")
+                if (endpoint.consumes != null) add(413 to "Larger than the server takes at once")
                 add(429 to "Rate limit hit; see Retry-After")
                 add(503 to "The server thread didn't answer in time")
             }

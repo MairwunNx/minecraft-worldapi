@@ -33,6 +33,8 @@ class Endpoint<in A : WorldApi>(
     val also: Scope? = null,
     /** The content types of an answer that isn't JSON: the handler returns a [Download]. */
     val produces: List<String> = emptyList(),
+    /** The content type of a body that isn't JSON, such as a file's bytes: the server leaves it unread, and the handler streams it from [ApiCall.call]. */
+    val consumes: String? = null,
 ) {
     val writes get() = method != HttpMethod.Get
     val pathParams: List<String> = Regex("\\{(\\w+)(\\.\\.\\.)?}").findAll(path).map { it.groupValues[1] }.toList()
@@ -92,11 +94,17 @@ class EndpointGroup<A : WorldApi>(val tag: String, val read: Scope) {
     internal fun add(
         method: HttpMethod, path: String, summary: String, description: String?, scope: Scope,
         query: List<QueryParam>, body: KSerializer<*>?, response: KSerializer<*>?, status: HttpStatusCode,
-        orScopes: List<Scope> = emptyList(), also: Scope? = null, produces: List<String> = emptyList(),
+        orScopes: List<Scope> = emptyList(), also: Scope? = null, produces: List<String> = emptyList(), consumes: String? = null,
         handler: suspend ApiCall<A>.(Any?) -> Any?,
     ) {
-        endpoints += Endpoint(method, path, tag, summary, description, scope, query, body, response, status, handler, orScopes, also, produces)
+        endpoints += Endpoint(method, path, tag, summary, description, scope, query, body, response, status, handler, orScopes, also, produces, consumes)
     }
+
+    /** A PUT whose body is bytes of [consumes], not JSON: the handler reads it as a stream, so it may be larger than http.maxBodyBytes. */
+    inline fun <reified R> upload(
+        path: String, summary: String, scope: Scope, description: String? = null, query: List<QueryParam> = emptyList(),
+        consumes: String = "application/octet-stream", noinline handler: suspend ApiCall<A>.() -> R,
+    ) = add(HttpMethod.Put, path, summary, description, scope, query, null, responseOf<R>(), HttpStatusCode.OK, consumes = consumes) { handler() }
 
     /** A GET that answers with a file or a stream of [produces] content types rather than JSON. */
     fun download(

@@ -313,6 +313,11 @@ data class Limits(
     val maxCopyBytes: Long = 1_073_741_824,
     /** Bytes one GET /files/download may send, a folder's files counted whole before the first byte. */
     val maxDownloadBytes: Long = 2_147_483_648,
+    /** Bytes one PUT /files/upload or POST /files/fetch may bring, a zip to unpack counted as it comes. */
+    val maxUploadBytes: Long = 536_870_912,
+    /** What one zip may unpack to with extract: its bytes, counted as they come out, and its files. */
+    val maxExtractBytes: Long = 1_073_741_824,
+    val maxExtractFiles: Int = 20_000,
 )
 
 /** `/files` and the panel's file pages. */

@@ -193,6 +193,82 @@ data class FileWritten(
     val warnings: List<String> = emptyList(),
 )
 
+/** What PUT /files/upload and POST /files/fetch did. */
+@Serializable
+data class FileUploaded(
+    /** The file, or with extract the folder the zip went into. */
+    val path: String,
+    /** Of the bytes received: the file, or the zip itself with extract. */
+    val sha256: String,
+    /** Bytes received. */
+    val size: Long,
+    /** The file or folder is new. */
+    val created: Boolean,
+    /** The upload was text, valid UTF-8 of up to limits.maxBackupBytes, so it went through the same checks as /files/write: the syntax, the backup, the diff. */
+    val text: Boolean,
+    /** The previous version of a text file, under WorldAPI's backups folder. A binary file is replaced without a copy. */
+    val backup: String? = null,
+    /** What WorldAPI did, and when the change takes effect. */
+    val note: String,
+    /** What the change needs to take effect: nothing, a console command, or a restart, such as for a plugin's jar. */
+    val apply: ApplyChange? = null,
+    /** For text, the change as `diff -u` prints it, as /files/write answers. */
+    val diff: String = "",
+    val diffTruncated: Boolean = false,
+    /** Nothing was written: the answer shows what the upload would do. */
+    val dryRun: Boolean = false,
+    /** The format WorldAPI parsed a text file as before writing it; absent for files it doesn't check. */
+    val checkedAs: String? = null,
+    val warnings: List<String> = emptyList(),
+    /** With extract: what the zip unpacked to. */
+    val extracted: Extracted? = null,
+    /** With POST /files/fetch: where the file came from, after redirects, and the type the source gave it. */
+    val source: FetchSource? = null,
+)
+
+@Serializable
+data class Extracted(
+    val files: Int,
+    /** Folders made. */
+    val folders: Int,
+    /** Bytes unpacked; with dryRun, what the zip says they come to. */
+    val bytes: Long,
+    /** Files that were there and got replaced. */
+    val replaced: List<String>,
+    /** Where the text of the replaced files went, under WorldAPI's backups folder. */
+    val backups: List<String> = emptyList(),
+    /** The files unpacked, relative to the server folder; the first 1000. */
+    val paths: List<String>,
+)
+
+@Serializable
+data class FetchSource(
+    /** The address the file came from, after redirects, without its query. */
+    val url: String,
+    /** The Content-Type the source sent. */
+    val contentType: String? = null,
+)
+
+@Serializable
+data class FileFetch(
+    /** An https:// address; one on this machine or a private network, or a redirect to one, is refused. */
+    val url: String,
+    /** Where the file goes, relative to the server folder; with extract, the folder the zip unpacks into. */
+    val path: String,
+    /** Replace a file that's there; without it, 409 file_exists. */
+    val overwrite: Boolean = false,
+    /** The SHA-256 the file must have, in hex; a file that doesn't match is thrown away. */
+    val sha256: String? = null,
+    /** The sha256 of the file there now, from /files/read; the fetch fails with 409 if it changed. */
+    val expectedSha256: String? = null,
+    /** Make the folders on the way to path. */
+    val createFolders: Boolean = false,
+    /** The file is a zip: unpack it into the folder path. */
+    val extract: Boolean = false,
+    /** Write a text config even when it doesn't parse. */
+    val force: Boolean = false,
+)
+
 @Serializable
 data class FileOperations(
     /** Run in order, 1 to 50; the first that fails stops the rest. */

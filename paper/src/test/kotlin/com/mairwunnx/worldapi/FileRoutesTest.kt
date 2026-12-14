@@ -5,6 +5,7 @@ import com.mairwunnx.worldapi.config.Auth
 import com.mairwunnx.worldapi.config.FileSettings
 import com.mairwunnx.worldapi.config.Token
 import com.mairwunnx.worldapi.config.WorldApiConfig
+import com.mairwunnx.worldapi.files.Fetcher
 import com.mairwunnx.worldapi.routes.fileRoutes
 import com.mairwunnx.worldapi.ws.WebSocketHub
 import io.ktor.client.request.bearerAuth
@@ -23,16 +24,22 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import com.sun.net.httpserver.HttpServer as LocalServer
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.HexFormat
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import java.util.logging.Logger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText
@@ -538,5 +545,167 @@ class FileRoutesTest {
             assertContains(answer.bodyAsText(), "limits.maxDownloadBytes")
         }
         assertEquals("tiny", download(reader, "path" to "small.txt").bodyAsText())
+    }
+
+    private suspend fun ApplicationTestBuilder.upload(token: String, body: ByteArray, vararg query: Pair<String, String>) = client.put("/api/v1/files/upload") {
+        bearerAuth(token)
+        query.forEach { (name, value) -> parameter(name, value) }
+        contentType(ContentType.Application.OctetStream)
+        setBody(body)
+    }
+
+    private suspend fun ApplicationTestBuilder.fetch(token: String, vararg fields: Pair<String, Any>) = client.post("/api/v1/files/fetch") {
+        bearerAuth(token)
+        contentType(ContentType.Application.Json)
+        setBody(JsonObject(fields.associate { (name, value) ->
+            name to when (value) {
+                is Boolean -> JsonPrimitive(value)
+                else -> JsonPrimitive(value.toString())
+            }
+        }).toString())
+    }
+
+    private fun zipOf(vararg entries: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { bytes ->
+        ZipOutputStream(bytes).use { out ->
+            for ((name, text) in entries) {
+                out.putNextEntry(ZipEntry(name))
+                out.write(text.toByteArray())
+                out.closeEntry()
+            }
+        }
+    }.toByteArray()
+
+    private fun sha256(bytes: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private val image = byteArrayOf(-119, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d)
+
+    @Test
+    fun `an upload puts a binary file in place and replaces one only with overwrite`() = test { fake ->
+        val made = upload(writer, image, "path" to "server-icon.png")
+        assertEquals(HttpStatusCode.OK, made.status, made.bodyAsText())
+        val answer = json(made.bodyAsText())
+        assertEquals(sha256(image), answer["sha256"]!!.jsonPrimitive.content)
+        assertEquals("false", answer["text"]!!.jsonPrimitive.content)
+        assertEquals("true", answer["created"]!!.jsonPrimitive.content)
+        assertTrue(image.contentEquals(Files.readAllBytes(fake.root.resolve("server-icon.png"))))
+        val other = image + byteArrayOf(1, 2, 3)
+        val refused = upload(writer, other, "path" to "server-icon.png")
+        assertEquals(HttpStatusCode.Conflict, refused.status)
+        assertEquals("file_exists", code(refused.bodyAsText()))
+        assertTrue(image.contentEquals(Files.readAllBytes(fake.root.resolve("server-icon.png"))))
+        val mismatch = upload(writer, other, "path" to "server-icon.png", "overwrite" to "true", "sha256" to sha256(image))
+        assertEquals("sha256_mismatch", code(mismatch.bodyAsText()))
+        assertTrue(image.contentEquals(Files.readAllBytes(fake.root.resolve("server-icon.png"))))
+        assertEquals(HttpStatusCode.OK, upload(writer, other, "path" to "server-icon.png", "overwrite" to "true", "sha256" to sha256(other)).status)
+        assertTrue(other.contentEquals(Files.readAllBytes(fake.root.resolve("server-icon.png"))))
+        // The temporary file went into place: nothing is left beside it.
+        assertEquals(listOf("plugins", "server-icon.png"), Files.list(fake.root).use { it.toList() }.map { it.fileName.toString() }.sorted())
+    }
+
+    @Test
+    fun `a jar needs host execute, alone or in a zip, and says it needs a restart`() = test { fake ->
+        fake.root.resolve("plugins").createDirectories()
+        val jar = byteArrayOf(0x50, 0x4b, 3, 4, 0, 0)
+        val alone = upload(writer, jar, "path" to "plugins/New.jar")
+        assertEquals(HttpStatusCode.Forbidden, alone.status)
+        assertContains(alone.bodyAsText(), "host:execute")
+        val zipped = upload(writer, zipOf("New.jar" to "x", "New/config.yml" to "a: 1"), "path" to "plugins", "extract" to "true")
+        assertEquals(HttpStatusCode.Forbidden, zipped.status)
+        assertContains(zipped.bodyAsText(), "host:execute")
+        assertFalse(Files.exists(fake.root.resolve("plugins/New.jar")))
+        assertFalse(Files.exists(fake.root.resolve("plugins/New")))
+        // A fetch is refused before anything downloads.
+        fake.api.fetcher = Fetcher(check = { error("fetched without host:execute") })
+        val fetched = fetch(writer, "url" to "https://cdn.modrinth.com/a.jar", "path" to "plugins/New.jar")
+        assertEquals(HttpStatusCode.Forbidden, fetched.status)
+        assertContains(fetched.bodyAsText(), "host:execute")
+        val placed = upload(owner, jar, "path" to "plugins/New.jar")
+        assertEquals(HttpStatusCode.OK, placed.status)
+        assertEquals("RESTART", json(placed.bodyAsText())["apply"]!!.jsonObject["how"]!!.jsonPrimitive.content.uppercase())
+    }
+
+    @Test
+    fun `a text upload is checked and backed up as a write is`() = test { fake ->
+        fake.root.resolve("plugins/Some").createDirectories().resolve("config.yml").writeText("a: 1\n")
+        val broken = upload(writer, "a: [1\n".toByteArray(), "path" to "plugins/Some/config.yml", "overwrite" to "true")
+        assertEquals(HttpStatusCode.BadRequest, broken.status)
+        assertEquals("invalid_syntax", code(broken.bodyAsText()))
+        val dry = json(upload(writer, "a: 2\n".toByteArray(), "path" to "plugins/Some/config.yml", "overwrite" to "true", "dryRun" to "true").bodyAsText())
+        assertEquals("true", dry["dryRun"]!!.jsonPrimitive.content)
+        assertContains(dry["diff"]!!.jsonPrimitive.content, "+a: 2")
+        assertEquals("a: 1\n", fake.root.resolve("plugins/Some/config.yml").readText())
+        val saved = json(upload(writer, "a: 2\n".toByteArray(), "path" to "plugins/Some/config.yml", "overwrite" to "true").bodyAsText())
+        assertEquals("true", saved["text"]!!.jsonPrimitive.content)
+        assertEquals("yaml", saved["checkedAs"]!!.jsonPrimitive.content)
+        assertEquals("a: 1\n", Files.readString(fake.own.resolve(saved["backup"]!!.jsonPrimitive.content)))
+        assertEquals("a: 2\n", fake.root.resolve("plugins/Some/config.yml").readText())
+        val forced = json(upload(writer, "a: [1\n".toByteArray(), "path" to "plugins/Some/config.yml", "overwrite" to "true", "force" to "true").bodyAsText())
+        assertTrue(forced["warnings"]!!.jsonArray.isNotEmpty())
+    }
+
+    @Test
+    fun `extract unpacks a zip and refuses one that slips out`() = test { fake ->
+        fake.root.resolve("world/datapacks").createDirectories()
+        val slip = upload(writer, zipOf("pack.mcmeta" to "{}", "../../evil.txt" to "x"), "path" to "world/datapacks/x", "extract" to "true")
+        assertEquals(HttpStatusCode.BadRequest, slip.status)
+        assertEquals("unsafe_entry", code(slip.bodyAsText()))
+        assertFalse(Files.exists(fake.root.resolve("world/datapacks/x")))
+        assertFalse(Files.exists(fake.root.resolve("evil.txt")))
+        val zip = zipOf("pack.mcmeta" to "{\"pack\": {}}", "data/x/function/a.mcfunction" to "say hi")
+        val done = upload(writer, zip, "path" to "world/datapacks/x", "extract" to "true")
+        assertEquals(HttpStatusCode.OK, done.status, done.bodyAsText())
+        val answer = json(done.bodyAsText())
+        assertEquals("2", answer["extracted"]!!.jsonObject["files"]!!.jsonPrimitive.content)
+        assertEquals(sha256(zip), answer["sha256"]!!.jsonPrimitive.content)
+        assertEquals("say hi", fake.root.resolve("world/datapacks/x/data/x/function/a.mcfunction").readText())
+        assertEquals("file_exists", code(upload(writer, zip, "path" to "world/datapacks/x", "extract" to "true").bodyAsText()))
+        assertEquals(HttpStatusCode.OK, upload(writer, zip, "path" to "world/datapacks/x", "extract" to "true", "overwrite" to "true").status)
+        // WorldAPI's spool folder keeps nothing.
+        assertEquals(emptyList(), Files.list(fake.own.resolve("cache/uploads")).use { it.toList() })
+    }
+
+    @Test
+    fun `uploads over limits maxUploadBytes and zips over the extract limits answer 413`() = test(
+        config.copy(limits = config.limits.copy(maxUploadBytes = 1_000, maxExtractFiles = 2)),
+    ) { fake ->
+        val big = upload(writer, ByteArray(1_001) { 1 }, "path" to "big.bin")
+        assertEquals(HttpStatusCode.PayloadTooLarge, big.status)
+        assertEquals("too_large", code(big.bodyAsText()))
+        assertFalse(Files.exists(fake.root.resolve("big.bin")))
+        val many = upload(writer, zipOf("a" to "", "b" to "", "c" to ""), "path" to "many", "extract" to "true")
+        assertEquals(HttpStatusCode.PayloadTooLarge, many.status)
+        assertContains(many.bodyAsText(), "limits.maxExtractFiles")
+        assertFalse(Files.exists(fake.root.resolve("many")))
+    }
+
+    @Test
+    fun `a fetch refuses inside addresses and checks sha256`() = test { fake ->
+        for (url in listOf("https://127.0.0.1:8110/api", "http://example.com/a.jar", "https://169.254.169.254/latest/meta-data")) {
+            val refused = fetch(owner, "url" to url, "path" to "a.bin")
+            assertEquals(HttpStatusCode.BadRequest, refused.status, url)
+            assertEquals("address_refused", code(refused.bodyAsText()), url)
+        }
+        val server = LocalServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/a.bin") { exchange ->
+            exchange.responseHeaders.add("Content-Type", "image/png")
+            exchange.sendResponseHeaders(200, image.size.toLong())
+            exchange.responseBody.use { it.write(image) }
+        }
+        server.start()
+        try {
+            fake.api.fetcher = Fetcher(check = { null })
+            val url = "http://127.0.0.1:${server.address.port}/a.bin?key=secret"
+            val wrong = fetch(writer, "url" to url, "path" to "a.png", "sha256" to "0".repeat(64))
+            assertEquals("sha256_mismatch", code(wrong.bodyAsText()))
+            assertFalse(Files.exists(fake.root.resolve("a.png")))
+            val got = fetch(writer, "url" to url, "path" to "icons/a.png", "sha256" to sha256(image), "createFolders" to true)
+            assertEquals(HttpStatusCode.OK, got.status, got.bodyAsText())
+            val source = json(got.bodyAsText())["source"]!!.jsonObject
+            assertEquals("image/png", source["contentType"]!!.jsonPrimitive.content)
+            assertEquals("http://127.0.0.1:${server.address.port}/a.bin", source["url"]!!.jsonPrimitive.content)
+            assertTrue(image.contentEquals(Files.readAllBytes(fake.root.resolve("icons/a.png"))))
+        } finally {
+            server.stop(0)
+        }
     }
 }

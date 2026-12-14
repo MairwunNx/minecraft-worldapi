@@ -7,6 +7,7 @@ import com.mairwunnx.worldapi.api.ErrorDetail
 import com.mairwunnx.worldapi.api.Scope
 import com.mairwunnx.worldapi.api.SyntaxError
 import com.mairwunnx.worldapi.api.badRequest
+import com.mairwunnx.worldapi.api.conflict
 import com.mairwunnx.worldapi.api.boolean
 import com.mairwunnx.worldapi.api.endpoints
 import com.mairwunnx.worldapi.api.integer
@@ -35,6 +36,15 @@ import com.mairwunnx.worldapi.model.FileSearch
 import com.mairwunnx.worldapi.model.FileSet
 import com.mairwunnx.worldapi.model.FileWrite
 import com.mairwunnx.worldapi.model.FileWritten
+import com.mairwunnx.worldapi.model.Extracted
+import com.mairwunnx.worldapi.model.FetchSource
+import com.mairwunnx.worldapi.model.FileFetch
+import com.mairwunnx.worldapi.model.FileUploaded
+import com.mairwunnx.worldapi.files.Fetcher
+import io.ktor.http.HttpHeaders
+import io.ktor.server.request.receiveChannel
+import io.ktor.utils.io.jvm.javaio.toInputStream
+import java.io.InputStream
 import com.mairwunnx.worldapi.model.FolderSummary
 import com.mairwunnx.worldapi.model.FoundFile
 import com.mairwunnx.worldapi.model.FoundLine
@@ -281,6 +291,43 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         }
     }
 
+    upload<FileUploaded>(
+        "/files/upload", "Upload a file as it is, or a zip to unpack into a folder", Scope.FILES_WRITE,
+        description = "The body is the file's bytes (`application/octet-stream`), up to limits.maxUploadBytes (512 MiB by default), whatever http.maxBodyBytes says. $UPLOADS $ACCESS",
+        query = listOf(
+            string("path", "Where the file goes; with extract, the folder the zip unpacks into", required = true),
+            boolean("overwrite", "Replace a file that's there; without it, 409 file_exists"),
+            string("sha256", "The SHA-256 the body must have, in hex; a body that doesn't match is thrown away"),
+            string("expectedSha256", "The sha256 of the file there now, from /files/read; 409 file_changed if it changed since"),
+            boolean("extract", "The body is a zip: unpack it into the folder path"),
+            boolean("createFolders", "Make the folders on the way to path"),
+            boolean("dryRun", "Check everything and answer what the upload would do, writing nothing"),
+            boolean("force", "Write a text config even when it doesn't parse"),
+        ),
+    ) {
+        val request = Incoming(
+            query("path")!!, bool("overwrite") == true, query("sha256"), query("expectedSha256"), bool("extract") == true,
+            bool("createFolders") == true, bool("dryRun") == true, bool("force") == true,
+        )
+        val length = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        receive(request) { Source(call.receiveChannel().toInputStream(), length, null, null) }
+    }
+
+    post<FileFetch, FileUploaded>(
+        "/files/fetch", "Download a file from the internet into the server folder", Scope.FILES_WRITE,
+        description = "WorldAPI downloads `url` itself, such as a plugin's jar from Modrinth. Only https:// addresses: one that names or resolves to this machine " +
+            "or a private network is refused with 400 address_refused, and so is each redirect to one (WorldAPI follows ${Fetcher.MAX_REDIRECTS} at most, checking every one). " +
+            "The download may take ${Fetcher.TIMEOUT.toMinutes()} minutes (504 fetch_timeout) and limits.maxUploadBytes; a source that fails answers 502 fetch_failed. " +
+            "Give `sha256` when you know it, and a file that doesn't match is thrown away. The answer names the source after redirects and its Content-Type, " +
+            "and the audit log keeps the address without its query. WorldAPI checks the path and the permissions before it downloads anything. $UPLOADS $ACCESS",
+    ) { request ->
+        val incoming = Incoming(request.path, request.overwrite, request.sha256, request.expectedSha256, request.extract, request.createFolders, false, request.force)
+        receive(incoming) {
+            val fetched = withContext(Dispatchers.IO) { api.fetcher.open(request.url, "WorldAPI/${api.version}") }
+            Source(fetched.input, fetched.length, fetched.contentType, fetched.url)
+        }
+    }
+
     post<FileOperations, FileOperationsDone>("/files/operations", "Move, rename, copy, or delete files and folders, and make folders", Scope.FILES_WRITE, description = OPERATIONS) { request ->
         if (request.operations.size !in 1..50) badRequest("Send 1 to 50 operations")
         val files = api.files
@@ -366,6 +413,162 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         }
     }
 }
+
+private const val UPLOADS = "A text file, valid UTF-8 without a NUL byte of up to limits.maxBackupBytes, goes through what /files/write does: its syntax is checked by its extension " +
+    "(400 invalid_syntax, or `force`), its previous version goes to WorldAPI's backups, and the answer shows the diff; ops.json and the like go through the server. " +
+    "Anything else, a jar, an image, a world file, is put in place as it is: it's written beside the target under a temporary name and moved into place at once, " +
+    "replacing the old file without a copy. A file there stays unless `overwrite` (409 file_exists), and a folder always does. " +
+    "With `extract`, the file is a zip WorldAPI unpacks into the folder `path`, made when missing: data packs, a folder of configs. Every entry is checked before anything " +
+    "is written: a path out of the folder (`..`, an absolute path, a drive letter) answers 400 unsafe_entry, and each file must be one a write may make, with the same permissions. " +
+    "Files there stay unless `overwrite`, which keeps the text of each one it replaces in the backups. A zip may unpack to limits.maxExtractFiles files and limits.maxExtractBytes, " +
+    "counted as they come out; past either it answers 413 too_large and writes nothing. A new folder appears whole; in one that exists, each file replaces its old one at once. " +
+    "`dryRun` checks everything and writes nothing. Needs files:write; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib), alone or in a zip, need host:execute too, " +
+    "and ops.json and permissions.yml server:console. The answer carries `apply`: a plugin's or a mod's jar needs a restart, a data pack minecraft:reload. " +
+    "The audit log keeps the path, the size, and the SHA-256."
+
+/** An upload's settings, from PUT /files/upload's query or POST /files/fetch's body. */
+private class Incoming(
+    val path: String, val overwrite: Boolean, val sha256: String?, val expected: String?, val extract: Boolean,
+    val createFolders: Boolean, val dryRun: Boolean, val force: Boolean,
+)
+
+/** Where an upload's bytes come from: the request's body, or a download, with the length it announced. */
+private class Source(val input: InputStream, val length: Long?, val contentType: String?, val url: String?)
+
+private val SHA256 = Regex("[0-9a-fA-F]{64}")
+
+/**
+ * Checks the path and the permissions, then opens the bytes with [open] and puts them in place: text as /files/write
+ * writes it, anything else as it is, or a zip unpacked. Nothing is downloaded or read before the checks pass.
+ */
+private suspend fun ApiCall<*>.receive(request: Incoming, open: suspend () -> Source): FileUploaded {
+    val files = api.files
+    val limits = config.limits
+    request.sha256?.let { if (!it.matches(SHA256)) badRequest("sha256 must be 64 hex digits") }
+    if (request.dryRun) auditDetail = "dry run"
+    val worlds = api.worldFolders()
+    if (request.extract) return extract(files, request, worlds, open)
+    val file = requireWritable(files, request.path)
+    val relative = files.relative(file)
+    auditTarget = relative
+    if (needsConsole(relative)) require(Scope.SERVER_CONSOLE)
+    val exists = withContext(Dispatchers.IO) {
+        if (Files.isDirectory(file)) conflict("file_exists", "$relative is a folder; send a zip with extract=true to put files in it")
+        file.isRegularFile().also { exists ->
+            if (exists && !request.overwrite) conflict("file_exists", "$relative exists; send overwrite=true to replace it")
+            if (exists) files.inUse(file, worlds)?.let { conflict("in_use", "$relative can't be replaced: $it") }
+            files.check(file, request.expected, request.createFolders)
+        }
+    }
+    val source = open()
+    return withContext(Dispatchers.IO) {
+        source.input.use { input ->
+            requireLength(source.length, limits.maxUploadBytes)
+            if (!request.dryRun && request.createFolders) files.mkdir(file.parent)
+            val temporary = if (request.dryRun) null else files.temporary(file)
+            try {
+                val received = ServerFiles.receive(input, temporary, limits.maxUploadBytes, limits.maxBackupBytes.coerceAtMost(64L shl 20).toInt(), "limits.maxUploadBytes")
+                requireSha256(request.sha256, received)
+                val detail = received(received, source)
+                val text = received.head?.let(ServerFiles::text)
+                if (text != null) {
+                    val before = if (exists && !files.binary(file)) files.text(file) else ""
+                    val written = save(files, file, before, text, request.expected, "upload", request.dryRun, request.force, request.createFolders)
+                    if (!request.dryRun) auditDetail = "$detail, " + auditDetail
+                    return@use FileUploaded(
+                        written.path, received.sha256, received.size, written.created, true, written.backup, written.note, written.apply, written.diff,
+                        written.diffTruncated, written.dryRun, written.checkedAs, written.warnings, source = source(source),
+                    )
+                }
+                if (relative.lowercase() in api.listFiles.map(String::lowercase)) badRequest("$relative is a list the server keeps in memory; it takes text", "binary_file")
+                val apply = api.applyFor(file, relative)
+                if (request.dryRun) {
+                    audited = false
+                    return@use FileUploaded(relative, received.sha256, received.size, !exists, false, null,
+                        "A dry run: nothing was written. Send the same request without dryRun to upload it.", apply, dryRun = true, source = source(source))
+                }
+                val placed = files.place(temporary!!, file, request.expected, request.createFolders, worlds)
+                auditDetail = "upload: $detail" + if (placed.replaced.isNotEmpty()) ", replaced" else ""
+                FileUploaded(relative, received.sha256, received.size, placed.created, false, null,
+                    if (placed.created) "Saved." else "Saved over the old file, which went without a copy.", apply, source = source(source))
+            } finally {
+                temporary?.let { runCatching { Files.deleteIfExists(it) } }
+            }
+        }
+    }
+}
+
+/** A zip unpacked into a folder, every entry checked first. */
+private suspend fun ApiCall<*>.extract(files: ServerFiles, request: Incoming, worlds: List<Path>, open: suspend () -> Source): FileUploaded {
+    val limits = config.limits
+    if (request.expected != null) badRequest("expectedSha256 is for one file; extract takes none")
+    val folder = files.resolve(request.path, Access.WRITE)
+    val relative = files.relative(folder)
+    auditTarget = relative
+    withContext(Dispatchers.IO) {
+        if (Files.exists(folder) && !Files.isDirectory(folder)) conflict("file_exists", "$relative is a file; extract unpacks into a folder")
+        files.readOnlyReason(folder)?.let { throw ApiException(HttpStatusCode.Forbidden, "file_denied", "$relative can't be written: ${it.replaceFirstChar(Char::lowercase)}") }
+    }
+    val lists = api.listFiles.map(String::lowercase).toSet()
+    val source = open()
+    val (received, placed, warnings) = withContext(Dispatchers.IO) {
+        source.input.use { input ->
+            requireLength(source.length, limits.maxUploadBytes)
+            val zip = files.temporary(files.spoolFolder().resolve("upload.zip"), "zip")
+            try {
+                val received = ServerFiles.receive(input, zip, limits.maxUploadBytes, 0, "limits.maxUploadBytes")
+                requireSha256(request.sha256, received)
+                val warnings = ArrayList<String>()
+                val placed = files.extract(
+                    zip, folder, request.overwrite, request.createFolders, request.dryRun, worlds, limits.fileBackups, limits.maxBackupBytes,
+                    limits.maxExtractBytes, limits.maxExtractFiles,
+                    guard = { path ->
+                        val inside = files.relative(path)
+                        if (files.program(path)) require(Scope.HOST_EXECUTE)
+                        if (needsConsole(inside)) require(Scope.SERVER_CONSOLE)
+                        if (inside.lowercase() in lists) throw ApiException(HttpStatusCode.Forbidden, "file_denied", "$inside is a list the server keeps in memory; write it with /files/write")
+                    },
+                    text = { path, text -> warnings += checkSyntax(files.relative(path), "", text, request.force) },
+                )
+                Triple(received, placed, warnings)
+            } finally {
+                runCatching { Files.deleteIfExists(zip) }
+            }
+        }
+    }
+    val apply = api.applyFor(folder, relative) ?: placed.paths.take(50).firstNotNullOfOrNull { api.applyFor(files.root.resolve(it), it) }
+    val extracted = Extracted(placed.files, placed.folders, placed.bytes, placed.replaced.take(1_000), placed.backups.take(1_000), placed.paths.take(1_000))
+    if (request.dryRun) {
+        audited = false
+        return FileUploaded(relative, received.sha256, received.size, placed.created, false, null,
+            "A dry run: nothing was written. Send the same request without dryRun to unpack it.", apply, dryRun = true, warnings = warnings, extracted = extracted, source = source(source))
+    }
+    auditDetail = "extract ${received(received, source)}: ${placed.files} files, ${placed.bytes} bytes" + if (placed.replaced.isNotEmpty()) ", ${placed.replaced.size} replaced" else ""
+    val note = "Unpacked ${placed.files} files." + when {
+        placed.backups.isNotEmpty() -> " The text of the files it replaced is in WorldAPI's backups."
+        placed.replaced.isNotEmpty() -> " The files it replaced went without a copy."
+        else -> ""
+    }
+    return FileUploaded(relative, received.sha256, received.size, placed.created, false, null, note, apply, warnings = warnings, extracted = extracted, source = source(source))
+}
+
+private fun requireLength(length: Long?, max: Long) {
+    if (length != null && length > max) {
+        throw ApiException(HttpStatusCode.PayloadTooLarge, "too_large", "The file is ${ServerFiles.size(length)}; one upload takes up to ${ServerFiles.size(max)} (limits.maxUploadBytes)")
+    }
+}
+
+private fun requireSha256(expected: String?, received: ServerFiles.Received) {
+    if (expected != null && !expected.equals(received.sha256, ignoreCase = true)) {
+        badRequest("The file's sha256 is ${received.sha256}, not $expected; nothing was written", "sha256_mismatch")
+    }
+}
+
+/** What the audit log says of the bytes: their size, their SHA-256, and for a fetch where they came from. */
+private fun received(received: ServerFiles.Received, source: Source) =
+    "${received.size} bytes, sha256 ${received.sha256}" + (source.url?.let { ", from ${Fetcher.shown(it)}" } ?: "")
+
+private fun source(source: Source) = source.url?.let { FetchSource(Fetcher.shown(it), source.contentType) }
 
 private const val OPERATIONS = "Runs `operations`, 1 to 50, in order: `move` (a rename is a move within the same folder), `copy`, `delete`, and `mkdir`. " +
     "`to` is the new path itself, not a folder to put it in, and its folder must exist: make it with a `mkdir` first, which makes every folder on the way. " +
