@@ -24,7 +24,7 @@ dependencies {
     // Ktor brings it too; /files checks HOCON configs with it before writing them.
     implementation("com.typesafe:config:1.4.10")
     // Checks TOML configs (NeoForge's and many mods') before /files writes them.
-    implementation("org.tomlj:tomlj:1.1.1")
+    implementation("org.tomlj:tomlj:2.2.0")
     api("org.jetbrains.exposed:exposed-core:$exposedVersion")
     api("org.jetbrains.exposed:exposed-jdbc:$exposedVersion")
     api("com.zaxxer:HikariCP:7.1.0")
@@ -34,11 +34,11 @@ dependencies {
     // Compiles scripts on servers that run a JRE without javac.
     api("org.eclipse.jdt:ecj:3.47.0")
     // Every platform ships its own SQLite driver (Paper does), so it stays out of the jar.
-    compileOnly("org.xerial:sqlite-jdbc:3.54.1.0")
+    compileOnly("org.xerial:sqlite-jdbc:3.55.0.0")
     // Paper and the game log through Log4j, and both bring it; GET /server/logs hooks its root logger.
     compileOnly("org.apache.logging.log4j:log4j-core:2.26.1")
 
-    testImplementation("org.xerial:sqlite-jdbc:3.54.1.0")
+    testImplementation("org.xerial:sqlite-jdbc:3.55.0.0")
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
     testImplementation("io.ktor:ktor-client-websockets:$ktorVersion")
     testImplementation(kotlin("test"))

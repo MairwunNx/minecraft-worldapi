@@ -23,14 +23,14 @@ dependencies {
     implementation(project(":core"))
     compileOnly("io.papermc.paper:paper-api:26.3.build.277-stable")
     // Paper ships the SQLite driver, so it stays out of the jar.
-    compileOnly("org.xerial:sqlite-jdbc:3.54.1.0")
+    compileOnly("org.xerial:sqlite-jdbc:3.55.0.0")
     // Plan is optional: its section shows on Plan's pages when Plan runs next to WorldAPI.
     compileOnly("com.djrapitops:plan-api:5.9-R1.5")
     // Anonymous usage counts; bStats insists on being relocated, which the shadow jar does.
     implementation("org.bstats:bstats-bukkit:3.2.1")
 
     testImplementation("io.papermc.paper:paper-api:26.3.build.277-stable")
-    testImplementation("org.xerial:sqlite-jdbc:3.54.1.0")
+    testImplementation("org.xerial:sqlite-jdbc:3.55.0.0")
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
     testImplementation("io.ktor:ktor-client-websockets:$ktorVersion")
     testImplementation(kotlin("test"))
