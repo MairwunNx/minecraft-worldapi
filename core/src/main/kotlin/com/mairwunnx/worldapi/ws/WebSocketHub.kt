@@ -60,7 +60,12 @@ class WebSocketHub(
         clients.clear()
     }
 
-    suspend fun serve(session: DefaultWebSocketSession, initial: Principal) {
+    /**
+     * Serves one client. [recheck] resolves the credential it connected with again, so a revoked
+     * or expired token, a signed-out account, or changed groups reach a live socket too. It's null
+     * for a client that connected without one.
+     */
+    suspend fun serve(session: DefaultWebSocketSession, initial: Principal, recheck: (suspend () -> Principal?)? = null) {
         val settings = config()
         if (clients.size >= settings.websocket.maxClients) {
             session.close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "Too many clients"))
@@ -72,6 +77,7 @@ class WebSocketHub(
             return
         }
         val client = Client(session, initial, settings.websocket.queueSize)
+        client.recheck = recheck
         clients += client
         try {
             client.run(session)
@@ -90,6 +96,10 @@ class WebSocketHub(
         private var dropped = 0
         private val wake = Channel<Unit>(Channel.CONFLATED)
         private val messages = RateLimiter()
+
+        /** Resolves the current credential again: the one the socket opened with, or the last auth op's token. */
+        @Volatile
+        var recheck: (suspend () -> Principal?)? = null
 
         /** No header token and no anonymous access: the client must send a token before anything else. */
         private val needsAuth get() = principal.scopes.isEmpty()
@@ -129,6 +139,7 @@ class WebSocketHub(
                 while (isActive) {
                     delay(settings.websocket.heartbeatSeconds * 1000L)
                     send(Heartbeat(Instant.now().toString()))
+                    revalidate()
                 }
             }
             try {
@@ -160,12 +171,14 @@ class WebSocketHub(
         private suspend fun handle(message: ClientMessage): Boolean {
             when (message.op) {
                 "auth" -> {
-                    val principal = message.token?.let(authenticate)
-                    if (principal == null) {
+                    val token = message.token
+                    val principal = token?.let(authenticate)
+                    if (token == null || principal == null) {
                         send(ErrorMessage(ErrorDetail("invalid_token", "The token isn't valid")))
                         return false
                     }
                     this.principal = principal
+                    recheck = { authenticate(token) }
                     // Scopes may have widened or narrowed; drop what the new principal can't see.
                     subscriptions.keys.removeIf { !visibility().allows(it) }
                     send(Authenticated(principal.name, principal.scopes.map { it.id }, available()))
@@ -180,6 +193,22 @@ class WebSocketHub(
                 else -> send(ErrorMessage(ErrorDetail("unknown_op", "Unknown op \"${message.op}\"; use auth, subscribe, unsubscribe, or ping")))
             }
             return true
+        }
+
+        /** Ends the socket once its credential is gone, and narrows it when its permissions shrink. */
+        private suspend fun revalidate() {
+            val credential = recheck ?: return
+            // A store that fails for a moment shouldn't drop every panel; the next heartbeat tries again.
+            val current = runCatching { credential() }.getOrElse { return }
+            // An auth op may have replaced the credential while this one was checked.
+            if (recheck !== credential) return
+            if (current == null) {
+                session.close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "The token or session is no longer valid"))
+                return
+            }
+            if (current == principal) return
+            principal = current
+            subscriptions.keys.removeIf { !visibility().allows(it) }
         }
 
         private suspend fun subscribe(message: ClientMessage) {

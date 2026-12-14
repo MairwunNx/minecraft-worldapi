@@ -13,7 +13,9 @@ import com.mairwunnx.worldapi.ws.WebSocketHub
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.http.HttpHeaders
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.withTimeout
@@ -49,6 +51,28 @@ class WebSocketTest {
             application { server.configure(this) }
             createClient { install(WebSockets) }.webSocket("/api/v1/ws") { block(hub) }
         }
+    }
+
+    /** A hub whose heartbeat, and so its recheck, runs every second; [login] picks the Authorization token. */
+    private fun live(
+        login: (TestApi) -> String? = { null },
+        block: suspend DefaultClientWebSocketSession.(WebSocketHub, TestApi) -> Unit,
+    ) = TestApi(config.copy(websocket = config.websocket.copy(heartbeatSeconds = 1))).use { fake ->
+        lateinit var server: HttpServer<com.mairwunnx.worldapi.core.PaperApi>
+        val hub = WebSocketHub(fake.ref::get, { server.authenticate(it) }) { _, _ -> emptyList() }
+        server = HttpServer(fake.api, emptyList(), hub, Logger.getAnonymousLogger())
+        val token = login(fake)
+        testApplication {
+            application { server.configure(this) }
+            createClient { install(WebSockets) }.webSocket("/api/v1/ws", request = {
+                if (token != null) headers.append(HttpHeaders.Authorization, "Bearer $token")
+            }) { block(hub, fake) }
+        }
+    }
+
+    private suspend fun DefaultClientWebSocketSession.closedWith(): CloseReason? = withTimeout(10_000) {
+        for (frame in incoming) Unit
+        closeReason.await()
     }
 
     private suspend fun DefaultClientWebSocketSession.next(): JsonObject = withTimeout(5_000) {
@@ -160,4 +184,39 @@ class WebSocketTest {
         assertEquals(setOf("name"), data["boss"]!!.jsonObject.keys)
         Topic.forget("smoke")
     }
+
+    @Test
+    fun `a revoked token closes its socket`() = live({ it.tokens.issue("bot", listOf("viewer"), "test", null) }) { _, fake ->
+        assertEquals("true", next()["authenticated"]!!.jsonPrimitive.content)
+        fake.tokens.revoke("bot")
+        assertEquals(CloseReason.Codes.VIOLATED_POLICY.code, closedWith()?.code)
+    }
+
+    @Test
+    fun `a token sent in the first message is checked again too`() = live { _, fake ->
+        next()
+        val bot = fake.tokens.issue("bot", listOf("viewer"), "test", null)
+        say("""{"op":"auth","token":"$bot"}""")
+        assertEquals("authenticated", next().op())
+        fake.tokens.revoke("bot")
+        assertEquals(CloseReason.Codes.VIOLATED_POLICY.code, closedWith()?.code)
+    }
+
+    @Test
+    fun `narrowed permissions drop subscriptions`() = live({ admin }) { hub, fake ->
+        next()
+        val narrow = config.copy(auth = config.auth.copy(tokens = listOf(Token("ops", admin, listOf("viewer")))))
+        val before = com.mairwunnx.worldapi.events.Visibility(authenticator(fake.ref.get()).authenticate(admin)!!, fake.ref.get())
+        val after = com.mairwunnx.worldapi.events.Visibility(authenticator(narrow).authenticate(admin)!!, narrow)
+        val topic = Topic.entries.first { before.allows(it) && !after.allows(it) }
+        say("""{"op":"subscribe","topics":["${topic.id}"]}""")
+        assertEquals("subscribed", next().op())
+        assertTrue(hub.wants(topic))
+        fake.ref.set(narrow)
+        withTimeout(10_000) { while (hub.wants(topic)) kotlinx.coroutines.delay(100) }
+        say("""{"op":"ping"}""")
+        assertEquals("pong", next().op())
+    }
+
+    private fun authenticator(config: WorldApiConfig) = com.mairwunnx.worldapi.api.Authenticator(config.auth)
 }

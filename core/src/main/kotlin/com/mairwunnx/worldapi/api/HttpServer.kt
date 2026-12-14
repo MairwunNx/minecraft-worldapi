@@ -146,7 +146,7 @@ class HttpServer<A : WorldApi>(
                 webSocket("/ws") {
                     val principal = guard(call, read = true, allowMissingToken = true)
                     usage?.socket()
-                    hub.serve(this, principal)
+                    hub.serve(this, principal, recheck(call, principal))
                 }
                 Panel.authRoutes(this, this@HttpServer, api)
             }
@@ -249,6 +249,24 @@ class HttpServer<A : WorldApi>(
             throw ApiException(HttpStatusCode.TooManyRequests, "rate_limited", "Too many requests; retry in $wait s")
         }
         return principal
+    }
+
+    /**
+     * Resolves a WebSocket's credential again as [guard] did: the header token through the current
+     * tokens, the panel's cookie through its session and groups. Null for an anonymous socket.
+     */
+    private fun recheck(call: ApplicationCall, principal: Principal): (suspend () -> Principal?)? {
+        if (principal.anonymous) return null
+        val header = call.request.headers[HttpHeaders.Authorization]
+        val token = Authenticator.bearer(header)
+        val session = call.request.cookies[Panel.COOKIE]?.takeIf { header == null }
+        val resolve: suspend () -> Principal? = when {
+            token != null -> { -> auth.authenticate(token) }
+            session != null -> { -> api.accounts.session(session)?.let { Panel.principal(it, api.config.auth) } }
+            else -> return null
+        }
+        // The socket needed this permission to open, so it needs it to stay open.
+        return { resolve()?.takeIf { it.has(Scope.SERVER_READ) } }
     }
 
     fun authenticate(token: String) = auth.authenticate(token)
