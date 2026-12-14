@@ -1729,7 +1729,7 @@
             "post": {
                 "operationId": "postFilesEdit",
                 "summary": "Replace exact text in a file",
-                "description": "Each edit's oldText must appear exactly once (copy it from /files/read without the line numbers), unless replaceAll. Edits apply in order, all or none. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) need host:execute too. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile. The answer shows the change as a unified diff (`diff`, cut at 8 KiB). With `dryRun: true` WorldAPI checks everything a write checks, the permissions, expectedSha256, and the edits, and answers with the diff and the sha256 the file would have, but writes nothing, keeps no backup, and leaves no audit entry. Before writing, WorldAPI parses the result by its extension: yml and yaml, json and mcmeta, conf and hocon, toml, and the \\u escapes of .properties. A result that doesn't parse answers 400 invalid_syntax with `error.syntax`: the line, the column, the parser's message, and the lines around it, numbered; nothing is written. `force: true` writes it anyway and says so in `warnings`. A file broken before the change takes changes that don't fix it, with a warning, so it can be fixed step by step.\n\nPermission: `files:write`.",
+                "description": "Each edit's oldText must appear exactly once (copy it from /files/read without the line numbers), unless replaceAll. Edits apply in order, all or none. oldText copied with /files/read's line numbers still matches when the text without them appears once: WorldAPI leaves the numbers out of oldText and newText and says so in `warnings`. An edit that misses answers 400 edit_not_found with `error.edit`: the closest text, numbered, and `reasons`, what differs (`indentation`, `tabs`, `trailing_spaces`, `quotes`, `line_endings`, `spaces`, `line_breaks`, `text`, or `nothing_similar`). One that matches more than once answers edit_not_unique with the lines each match starts on. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) need host:execute too. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile. The answer shows the change as a unified diff (`diff`, cut at 8 KiB). With `dryRun: true` WorldAPI checks everything a write checks, the permissions, expectedSha256, and the edits, and answers with the diff and the sha256 the file would have, but writes nothing, keeps no backup, and leaves no audit entry. Before writing, WorldAPI parses the result by its extension: yml and yaml, json and mcmeta, conf and hocon, toml, and the \\u escapes of .properties. A result that doesn't parse answers 400 invalid_syntax with `error.syntax`: the line, the column, the parser's message, and the lines around it, numbered; nothing is written. `force: true` writes it anyway and says so in `warnings`. A file broken before the change takes changes that don't fix it, with a warning, so it can be fixed step by step.\n\nPermission: `files:write`.",
                 "tags": [
                     "Files"
                 ],
@@ -15607,6 +15607,59 @@
                 },
                 "additionalProperties": false
             },
+            "EditProblem": {
+                "type": "object",
+                "properties": {
+                    "index": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "reasons": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "line": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "format": "int32"
+                    },
+                    "endLine": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "format": "int32"
+                    },
+                    "closest": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "format": "int32"
+                        }
+                    },
+                    "count": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ],
+                        "format": "int32"
+                    }
+                },
+                "required": [
+                    "index"
+                ],
+                "additionalProperties": false
+            },
             "EffectRequest": {
                 "type": "object",
                 "properties": {
@@ -16158,6 +16211,16 @@
                         "oneOf": [
                             {
                                 "$ref": "#/components/schemas/SyntaxError"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "edit": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/EditProblem"
                             },
                             {
                                 "type": "null"

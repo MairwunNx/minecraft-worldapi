@@ -327,9 +327,9 @@ class FilesTest {
     @Test
     fun `edits replace text that appears once`() {
         val text = "a: 1\nb: 1\n"
-        assertEquals("a: 2\nb: 1\n", ConfigValues.edit(text, listOf(ConfigValues.Edit("a: 1", "a: 2", false))))
+        assertEquals("a: 2\nb: 1\n", ConfigValues.edit(text, listOf(ConfigValues.Edit("a: 1", "a: 2", false))).text)
         assertEquals(400, status { ConfigValues.edit(text, listOf(ConfigValues.Edit(": 1", ": 2", false))) })
-        assertEquals("a: 2\nb: 2\n", ConfigValues.edit(text, listOf(ConfigValues.Edit(": 1", ": 2", true))))
+        assertEquals("a: 2\nb: 2\n", ConfigValues.edit(text, listOf(ConfigValues.Edit(": 1", ": 2", true))).text)
         assertEquals(400, status { ConfigValues.edit(text, listOf(ConfigValues.Edit("c: 1", "c: 2", false))) })
         // All or nothing: the second edit fails, so the first doesn't count either.
         assertEquals(400, status { ConfigValues.edit(text, listOf(ConfigValues.Edit("a: 1", "a: 2", false), ConfigValues.Edit("zzz", "y", false))) })
@@ -337,7 +337,7 @@ class FilesTest {
 
     @Test
     fun `edits keep CRLF line endings`() {
-        assertEquals("a: 2\r\nb: 1\r\n", ConfigValues.edit("a: 1\r\nb: 1\r\n", listOf(ConfigValues.Edit("a: 1\nb", "a: 2\nb", false))))
+        assertEquals("a: 2\r\nb: 1\r\n", ConfigValues.edit("a: 1\r\nb: 1\r\n", listOf(ConfigValues.Edit("a: 1\nb", "a: 2\nb", false))).text)
     }
 
     @Test

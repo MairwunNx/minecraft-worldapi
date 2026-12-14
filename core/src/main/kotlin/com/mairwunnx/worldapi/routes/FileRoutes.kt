@@ -215,7 +215,10 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         "/files/edit", "Replace exact text in a file",
         Scope.FILES_WRITE,
         description = "Each edit's oldText must appear exactly once (copy it from /files/read without the line numbers), unless replaceAll. " +
-            "Edits apply in order, all or none. $ACCESS $WRITES",
+            "Edits apply in order, all or none. oldText copied with /files/read's line numbers still matches when the text without them appears once: " +
+            "WorldAPI leaves the numbers out of oldText and newText and says so in `warnings`. An edit that misses answers 400 edit_not_found with `error.edit`: " +
+            "the closest text, numbered, and `reasons`, what differs (`indentation`, `tabs`, `trailing_spaces`, `quotes`, `line_endings`, `spaces`, `line_breaks`, `text`, " +
+            "or `nothing_similar`). One that matches more than once answers edit_not_unique with the lines each match starts on. $ACCESS $WRITES",
     ) { request ->
         if (request.dryRun) auditDetail = "dry run"
         val files = api.files
@@ -223,8 +226,9 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         if (!file.isRegularFile()) badRequest("No file ${request.path}; create it with PUT /files/write", "file_not_found")
         withContext(Dispatchers.IO) {
             val before = files.text(file)
-            val after = ConfigValues.edit(before, request.edits.map { ConfigValues.Edit(it.oldText, it.newText, it.replaceAll) })
-            save(files, file, before, after, request.expectedSha256, "edit ${request.edits.size}", request.dryRun, request.force)
+            val edited = ConfigValues.edit(before, request.edits.map { ConfigValues.Edit(it.oldText, it.newText, it.replaceAll) })
+            save(files, file, before, edited.text, request.expectedSha256, "edit ${request.edits.size}", request.dryRun, request.force)
+                .let { it.copy(warnings = edited.notes + it.warnings) }
         }
     }
 

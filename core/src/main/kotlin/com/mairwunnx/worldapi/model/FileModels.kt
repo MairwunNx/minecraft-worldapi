@@ -137,7 +137,7 @@ data class FileEdit(
 
 @Serializable
 data class TextEdit(
-    /** Exact text to find, spaces and line breaks included; it must appear once unless replaceAll. */
+    /** Exact text to find, spaces and line breaks included; it must appear once unless replaceAll. Line numbers copied from /files/read are left out when the text without them appears once. */
     val oldText: String,
     val newText: String,
     val replaceAll: Boolean = false,
@@ -180,7 +180,10 @@ data class FileWritten(
     val dryRun: Boolean = false,
     /** The format WorldAPI parsed the result as before writing it (`yaml`, `json`, `hocon`, `toml`, `properties`); absent for files it doesn't check. */
     val checkedAs: String? = null,
-    /** What was written despite a problem: a result that doesn't parse, written with force or into a file already broken before. */
+    /**
+     * What was written despite a problem: a result that doesn't parse, written with force or into a file already broken before.
+     * Also what WorldAPI fixed in the request, such as line numbers left out of an edit.
+     */
     val warnings: List<String> = emptyList(),
 )
 

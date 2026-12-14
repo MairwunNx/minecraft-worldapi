@@ -1,6 +1,9 @@
 package com.mairwunnx.worldapi.files
 
+import com.mairwunnx.worldapi.api.ApiException
+import com.mairwunnx.worldapi.api.EditProblem
 import com.mairwunnx.worldapi.api.badRequest
+import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -79,25 +82,101 @@ object ConfigValues {
     }
 
 
-    /** Applies exact text replacements in order; each must match once unless [Edit.replaceAll]. */
-    fun edit(text: String, edits: List<Edit>): String {
+    /** What [edit] leaves, and what it noticed on the way, such as line numbers it left out. */
+    data class Edited(val text: String, val notes: List<String> = emptyList())
+
+    /**
+     * Applies exact text replacements in order, all or none; each must match once unless [Edit.replaceAll]. oldText copied
+     * from /files/read with its line numbers still matches when the text without them appears once. An edit that misses
+     * answers with the closest text and what differs ([EditHints]); one that matches more than once, with the lines it starts on.
+     */
+    fun edit(text: String, edits: List<Edit>): Edited {
         if (edits.isEmpty()) badRequest("edits is empty")
         // /files/read shows lines without their \r, so edits come with \n; a CRLF file gets them back.
         if ("\r\n" in text) {
-            return edit(text.replace("\r\n", "\n"), edits.map { it.copy(oldText = it.oldText.replace("\r\n", "\n"), newText = it.newText.replace("\r\n", "\n")) }).replace("\n", "\r\n")
+            val edited = edit(text.replace("\r\n", "\n"), edits.map { it.copy(oldText = it.oldText.replace("\r\n", "\n"), newText = it.newText.replace("\r\n", "\n")) })
+            return edited.copy(text = edited.text.replace("\n", "\r\n"))
         }
         var result = text
+        val notes = mutableListOf<String>()
         edits.forEachIndexed { index, edit ->
-            if (edit.oldText.isEmpty()) badRequest("edits[$index].oldText is empty; to write a whole file use PUT /files/write")
-            if (edit.oldText == edit.newText) badRequest("edits[$index] changes nothing")
-            val count = occurrences(result, edit.oldText)
-            when {
-                count == 0 -> badRequest("edits[$index].oldText isn't in the file; read it again and copy the text exactly, spaces included", "edit_not_found")
-                count > 1 && !edit.replaceAll -> badRequest("edits[$index].oldText appears $count times; add lines around it to make it unique, or set replaceAll", "edit_not_unique")
+            val name = "edits[${index}]"
+            val after = when {
+                edits.size == 1 -> ""
+                index == 0 -> " None of the ${edits.size} edits was applied: they apply all or none."
+                else -> " None of the ${edits.size} edits was applied: they apply all or none. ${name} was looked for in the text the edits before it would leave, and line numbers here count in that text."
             }
-            result = if (edit.replaceAll) result.replace(edit.oldText, edit.newText) else result.replaceFirst(edit.oldText, edit.newText)
+            fun fail(code: String, message: String, problem: EditProblem? = null, tail: String = ""): Nothing =
+                throw ApiException(HttpStatusCode.BadRequest, code, message + after + tail, edit = problem)
+            if (edit.oldText.isEmpty()) fail("invalid_request", "${name}.oldText is empty; to write a whole file use PUT /files/write")
+            var old = edit.oldText
+            var new = edit.newText
+            var count = occurrences(result, old)
+            var numbered = false
+            if (count == 0) {
+                withoutNumbers(old)?.let { bare ->
+                    numbered = true
+                    old = bare
+                    count = occurrences(result, bare)
+                    if (count == 1) {
+                        new = new.split('\n').joinToString("\n") { NUMBER.replaceFirst(it, "") }
+                        notes += "${name}: left out the line numbers oldText and newText were copied with from /files/read"
+                    }
+                }
+            }
+            if (old == new) fail("invalid_request", "${name} changes nothing")
+            val without = if (numbered) " even without the line numbers it was copied with" else ""
+            when {
+                count == 0 -> {
+                    val hint = EditHints.explain(result, old)
+                    val problem = EditProblem(index, (if (numbered) listOf("line_numbers") else emptyList()) + hint.reasons, hint.first, hint.last, hint.closest)
+                    if (hint.closest == null) {
+                        fail("edit_not_found", "${name}.oldText isn't in the file${without}, and the file ${hint.explanation}. Read it again and copy the text exactly, spaces included.", problem)
+                    }
+                    val lines = if (hint.first == hint.last) "Line ${hint.first} comes" else "Lines ${hint.first}–${hint.last} come"
+                    fail(
+                        "edit_not_found",
+                        "${name}.oldText isn't in the file${without}. ${lines} closest, but the file ${hint.explanation}.",
+                        problem,
+                        " Copy oldText from these lines without their numbers:\n${hint.closest}",
+                    )
+                }
+                count > 1 && (!edit.replaceAll || numbered) -> {
+                    val starts = lineStarts(result, old)
+                    val shown = starts.joinToString(", ") + if (count > starts.size) ", …" else ""
+                    val fix = if (numbered) "add a line around it" else "add a line around it to make it unique, or set replaceAll"
+                    fail("edit_not_unique", "${name}.oldText${without} appears ${count} times, starting on lines ${shown}; ${fix}.", EditProblem(index, lines = starts, count = count))
+                }
+            }
+            result = if (edit.replaceAll && !numbered) result.replace(old, new) else result.replaceFirst(old, new)
         }
-        return result
+        return Edited(result, notes)
+    }
+
+    /** `12\t` at a line's start, as /files/read numbers lines, and `   12\t` as `cat -n` does. */
+    private val NUMBER = Regex("""^[ \t]*\d+\t""")
+
+    /** [text] without its line numbers, when every line has one; a line break at the end may stand alone. */
+    private fun withoutNumbers(text: String): String? {
+        val lines = text.split('\n')
+        val body = if (lines.size > 1 && lines.last().isEmpty()) lines.dropLast(1) else lines
+        if (body.any { !NUMBER.containsMatchIn(it) }) return null
+        return lines.joinToString("\n") { NUMBER.replaceFirst(it, "") }
+    }
+
+    /** The lines, from 1, where the first 20 matches of [part] start. */
+    private fun lineStarts(text: String, part: String): List<Int> {
+        val starts = mutableListOf<Int>()
+        var line = 1
+        var scanned = 0
+        var from = text.indexOf(part)
+        while (from >= 0 && starts.size < 20) {
+            for (i in scanned until from) if (text[i] == '\n') line++
+            scanned = from
+            starts += line
+            from = text.indexOf(part, from + part.length)
+        }
+        return starts
     }
 
     private fun occurrences(text: String, part: String): Int {

@@ -254,6 +254,24 @@ class FileRoutesTest {
     }
 
     @Test
+    fun `an edit that misses answers with the closest lines and why, and numbered oldText still matches`() = test { fake ->
+        fake.root.resolve("server.properties").writeText("motd=Old\n  pvp=true\n")
+        val missed = send(writer, "POST", "edit", """{"path":"server.properties","edits":[{"oldText":"motd=Old\n    pvp=true","newText":"motd=Old\n  pvp=false"}]}""")
+        assertEquals(HttpStatusCode.BadRequest, missed.status)
+        val error = json(missed.bodyAsText())["error"]!!.jsonObject
+        assertEquals("edit_not_found", error["code"]!!.jsonPrimitive.content)
+        val edit = error["edit"]!!.jsonObject
+        assertEquals(listOf("indentation"), edit["reasons"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("1\tmotd=Old\n2\t  pvp=true\n", edit["closest"]!!.jsonPrimitive.content)
+        assertEquals("1", edit["line"]!!.jsonPrimitive.content)
+
+        val numbered = send(writer, "POST", "edit", """{"path":"server.properties","edits":[{"oldText":"2\t  pvp=true","newText":"2\t  pvp=false"}]}""")
+        assertEquals(HttpStatusCode.OK, numbered.status, numbered.bodyAsText())
+        assertContains(json(numbered.bodyAsText())["warnings"]!!.jsonArray.single().jsonPrimitive.content, "line numbers")
+        assertEquals("motd=Old\n  pvp=false\n", fake.root.resolve("server.properties").readText())
+    }
+
+    @Test
     fun `a dry run checks everything, answers with the diff, and writes nothing`() = test { fake ->
         val properties = fake.root.resolve("server.properties")
         properties.writeText("motd=Old\npvp=true\n")
