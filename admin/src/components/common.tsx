@@ -104,7 +104,7 @@ export const Confirm = ({
           <AlertDialogCancel disabled={busy}>{t("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction
             disabled={busy}
-            className={cn(destructive && "bg-destructive text-white hover:bg-destructive/90")}
+            variant={destructive ? "destructive" : "default"}
             onClick={async (event) => {
               event.preventDefault();
               setBusy(true);
