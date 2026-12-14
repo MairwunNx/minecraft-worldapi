@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
@@ -17,10 +18,11 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Downloads a file for POST /files/fetch. Every address, the first and each redirect's, passes [check] before WorldAPI
- * connects, which by default is the webhooks' [Addresses.refusal]: HTTPS only, nothing on this machine or a private network.
+ * connects: [Addresses.refusal] by config.yml's files.fetch, which by default takes http and https but nothing on this
+ * machine or a private network.
  * The whole download, redirects included, has a time limit; past it the stream closes.
  */
-class Fetcher(private val check: (String) -> String? = Addresses::refusal, private val client: HttpClient = shared) {
+class Fetcher(private val check: (String) -> String? = { Addresses.refusal(it, httpsOnly = false) }, private val client: HttpClient = shared) {
     /** An answer whose body is still to read: close it, or read it to the end. */
     class Fetched(val input: InputStream, val length: Long?, val contentType: String?, val url: String) : AutoCloseable {
         override fun close() = input.close()
@@ -40,6 +42,8 @@ class Fetcher(private val check: (String) -> String? = Addresses::refusal, priva
             }
             val response = try {
                 client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+            } catch (_: HttpConnectTimeoutException) {
+                throw ApiException(HttpStatusCode.BadGateway, "fetch_failed", "${shown(current)} didn't accept a connection within ${CONNECT.toSeconds()} seconds")
             } catch (_: HttpTimeoutException) {
                 timedOut(timeout)
             } catch (error: IOException) {
@@ -95,8 +99,11 @@ class Fetcher(private val check: (String) -> String? = Addresses::refusal, priva
         /** How long one fetch may take, redirects and the body included. */
         val TIMEOUT: Duration = Duration.ofMinutes(5)
 
+        /** How long WorldAPI waits for a source to accept a connection. */
+        private val CONNECT: Duration = Duration.ofSeconds(10)
+
         private val shared: HttpClient by lazy {
-            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build()
+            HttpClient.newBuilder().connectTimeout(CONNECT).followRedirects(HttpClient.Redirect.NEVER).build()
         }
 
         private fun timedOut(timeout: Duration): Nothing =

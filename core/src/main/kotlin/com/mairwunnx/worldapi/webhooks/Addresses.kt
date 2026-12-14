@@ -46,13 +46,18 @@ object Addresses {
         if (bytes.size == 16 && (0..9).all { bytes[it].toInt() == 0 } && bytes[10].toInt() and 0xff == 0xff && bytes[11].toInt() and 0xff == 0xff) v4(bytes, 12) else null
 
     /**
-     * Says why WorldAPI won't post to [url], or null when it may. Checked when a webhook is made and before each delivery.
-     * Only HTTPS passes: a name that points outside at the check and inside at the connection then meets a certificate
-     * that isn't its own, where plain HTTP would go through.
+     * Says why WorldAPI won't reach [url], or null when it may. Webhooks check it when one is made and before each delivery,
+     * with [httpsOnly]: a name that points outside at the check and inside at the connection then meets a certificate
+     * that isn't its own, where plain HTTP would go through. POST /files/fetch takes plain HTTP too unless config.yml says
+     * otherwise: the lookup here fills the JVM's DNS cache (30 seconds by default), so the connection right after it
+     * meets the same addresses. [privateAddresses] lets this machine and private networks through, the scheme still checked.
      */
-    fun refusal(url: String): String? {
-        if (!url.startsWith("https://")) return "only https:// addresses are allowed"
+    fun refusal(url: String, httpsOnly: Boolean = true, privateAddresses: Boolean = false): String? {
+        val scheme = url.substringBefore("://", "").lowercase()
+        if (httpsOnly && scheme != "https") return "only https:// addresses are allowed"
+        if (scheme != "https" && scheme != "http") return "only http:// and https:// addresses are allowed"
         val host = runCatching { URI.create(url).host }.getOrNull()?.removePrefix("[")?.removeSuffix("]") ?: return "the URL has no host"
+        if (privateAddresses) return null
         val addresses = runCatching { InetAddress.getAllByName(host).toList() }.getOrElse { return "$host doesn't resolve" }
         return if (addresses.any(::private)) "$host is on this machine or a private network" else null
     }

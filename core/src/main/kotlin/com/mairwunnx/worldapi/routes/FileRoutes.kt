@@ -315,8 +315,9 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
 
     post<FileFetch, FileUploaded>(
         "/files/fetch", "Download a file from the internet into the server folder", Scope.FILES_WRITE,
-        description = "WorldAPI downloads `url` itself, such as a plugin's jar from Modrinth. Only https:// addresses: one that names or resolves to this machine " +
-            "or a private network is refused with 400 address_refused, and so is each redirect to one (WorldAPI follows ${Fetcher.MAX_REDIRECTS} at most, checking every one). " +
+        description = "WorldAPI downloads `url` itself, such as a plugin's jar from Modrinth: an http:// or https:// address, or https:// alone with " +
+            "config.yml files.fetch.httpsOnly. One that names or resolves to this machine or a private network is refused with 400 address_refused, unless " +
+            "files.fetch.privateAddresses, and so is each redirect to one (WorldAPI follows ${Fetcher.MAX_REDIRECTS} at most, checking every one). " +
             "The download may take ${Fetcher.TIMEOUT.toMinutes()} minutes (504 fetch_timeout) and limits.maxUploadBytes; a source that fails answers 502 fetch_failed. " +
             "Give `sha256` when you know it, and a file that doesn't match is thrown away. The answer names the source after redirects and its Content-Type, " +
             "and the audit log keeps the address without its query. WorldAPI checks the path and the permissions before it downloads anything. $UPLOADS $ACCESS",

@@ -229,6 +229,13 @@ files:
   # as glob patterns: "*.db" or "secrets" match a name at any depth, "plugins/LuckPerms/**"
   # from the server folder. A hidden path doesn't list, read, or write.
   hidden: []
+  # POST /files/fetch downloads from http:// and https:// addresses, but never from this machine
+  # or a private network. httpsOnly refuses plain http://. privateAddresses lets fetches reach
+  # this machine and the local network, such as a NAS: anyone with files:write then reads what
+  # those serve, so turn it on only when you trust every such token.
+  fetch:
+    httpsOnly: false
+    privateAddresses: false
 
 panel:
   # Where people reach WorldAPI from outside, like https://mc.example.com/worldapi (no trailing

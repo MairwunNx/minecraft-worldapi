@@ -20,6 +20,7 @@ import com.mairwunnx.worldapi.stats.StatsSource
 import com.mairwunnx.worldapi.stats.Tamed
 import com.mairwunnx.worldapi.store.History
 import com.mairwunnx.worldapi.tokens.TokenStore
+import com.mairwunnx.worldapi.webhooks.Addresses
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -55,8 +56,8 @@ abstract class WorldApi(
 ) {
     val config: WorldApiConfig get() = configRef.get()
 
-    /** Downloads for POST /files/fetch; tests swap it for one that reaches a local server. */
-    var fetcher = Fetcher()
+    /** Downloads for POST /files/fetch, by config.yml's files.fetch; tests swap it for one that reaches a local server. */
+    var fetcher = Fetcher({ url -> config.files.fetch.let { Addresses.refusal(url, it.httpsOnly, it.privateAddresses) } })
 
     /** Recent console lines, filled by the platform's log appender. */
     val console = ConsoleLog({ config.limits.consoleLines }, { config.auth.tokens.map { it.token } }).also { log ->

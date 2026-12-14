@@ -2,6 +2,7 @@ package com.mairwunnx.worldapi
 
 import com.mairwunnx.worldapi.api.HttpServer
 import com.mairwunnx.worldapi.config.Auth
+import com.mairwunnx.worldapi.config.FetchSettings
 import com.mairwunnx.worldapi.config.FileSettings
 import com.mairwunnx.worldapi.config.Token
 import com.mairwunnx.worldapi.config.WorldApiConfig
@@ -680,7 +681,7 @@ class FileRoutesTest {
 
     @Test
     fun `a fetch refuses inside addresses and checks sha256`() = test { fake ->
-        for (url in listOf("https://127.0.0.1:8110/api", "http://example.com/a.jar", "https://169.254.169.254/latest/meta-data")) {
+        for (url in listOf("https://127.0.0.1:8110/api", "http://127.0.0.1:8110/api", "http://169.254.169.254/latest/meta-data", "ftp://example.com/a.jar")) {
             val refused = fetch(owner, "url" to url, "path" to "a.bin")
             assertEquals(HttpStatusCode.BadRequest, refused.status, url)
             assertEquals("address_refused", code(refused.bodyAsText()), url)
@@ -707,5 +708,12 @@ class FileRoutesTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `files fetch httpsOnly refuses plain http`() = test(config.copy(files = config.files.copy(fetch = FetchSettings(httpsOnly = true)))) {
+        val refused = fetch(owner, "url" to "http://example.com/a.jar", "path" to "a.jar")
+        assertEquals("address_refused", code(refused.bodyAsText()))
+        assertContains(refused.bodyAsText(), "only https://")
     }
 }

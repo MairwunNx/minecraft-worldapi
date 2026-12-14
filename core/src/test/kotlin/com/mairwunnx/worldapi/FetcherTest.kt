@@ -2,6 +2,7 @@ package com.mairwunnx.worldapi
 
 import com.mairwunnx.worldapi.api.ApiException
 import com.mairwunnx.worldapi.files.Fetcher
+import com.mairwunnx.worldapi.webhooks.Addresses
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.time.Duration
@@ -87,9 +88,9 @@ class FetcherTest {
     }
 
     @Test
-    fun `the webhooks' rules refuse plain http, this machine, and private networks`() {
+    fun `this machine and private networks are refused over http and https`() {
         val default = Fetcher()
-        for (url in listOf("http://example.com/a.jar", "https://127.0.0.1/a.jar", "https://localhost/a.jar", "https://10.0.0.1/a.jar", "https://169.254.169.254/latest", "https://[::1]/a.jar", "ftp://example.com/a.jar")) {
+        for (url in listOf("http://127.0.0.1:8110/api", "http://192.168.1.10/a.jar", "https://127.0.0.1/a.jar", "https://localhost/a.jar", "https://10.0.0.1/a.jar", "https://169.254.169.254/latest", "https://[::1]/a.jar", "ftp://example.com/a.jar")) {
             assertEquals("address_refused", failure { default.open(url, "WorldAPI/test") }.code, url)
         }
     }
@@ -107,5 +108,14 @@ class FetcherTest {
     @Test
     fun `the audit log sees an address without its query or password`() {
         assertEquals("https://cdn.modrinth.com/data/a.jar", Fetcher.shown("https://user:secret@cdn.modrinth.com/data/a.jar?token=abc"))
+    }
+
+    @Test
+    fun `config yml decides on plain http and private addresses`() {
+        assertEquals(null, Addresses.refusal("http://1.1.1.1/a.jar", httpsOnly = false))
+        assertContains(Addresses.refusal("http://1.1.1.1/a.jar", httpsOnly = true)!!, "https://")
+        assertContains(Addresses.refusal("ftp://1.1.1.1/a.jar", httpsOnly = false)!!, "http://")
+        assertEquals(null, Addresses.refusal("http://192.168.1.10/a.jar", httpsOnly = false, privateAddresses = true))
+        assertContains(Addresses.refusal("http://192.168.1.10/a.jar", httpsOnly = true, privateAddresses = true)!!, "https://")
     }
 }

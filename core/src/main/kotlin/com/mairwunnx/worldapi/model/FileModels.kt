@@ -251,7 +251,7 @@ data class FetchSource(
 
 @Serializable
 data class FileFetch(
-    /** An https:// address; one on this machine or a private network, or a redirect to one, is refused. */
+    /** An http:// or https:// address (https:// alone with files.fetch.httpsOnly); one on this machine or a private network, or a redirect to one, is refused unless files.fetch.privateAddresses. */
     val url: String,
     /** Where the file goes, relative to the server folder; with extract, the folder the zip unpacks into. */
     val path: String,

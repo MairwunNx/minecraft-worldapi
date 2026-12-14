@@ -328,6 +328,16 @@ data class FileSettings(
      * `*.db` or `secrets` match a name at any depth, `plugins/LuckPerms` from the server folder.
      */
     val hidden: List<String> = emptyList(),
+    val fetch: FetchSettings = FetchSettings(),
+)
+
+/** What POST /files/fetch may download from. */
+@Serializable
+data class FetchSettings(
+    /** Only https:// addresses; plain http:// is refused. */
+    val httpsOnly: Boolean = false,
+    /** Let fetches reach this machine and private networks, such as a NAS at home. Anyone with files:write then reads what those serve. */
+    val privateAddresses: Boolean = false,
 )
 
 @Serializable
