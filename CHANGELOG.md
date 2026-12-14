@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.7.3
+
+A security round: revoking a token or ending a panel session now stops its live stream too, vanished players stay hidden everywhere, and a few paths around files, the panel, and Java scripts close.
+
+- 🔌 **Revoking reaches the WebSocket.** A revoked or expired token, a deleted panel account, a sign-out, or a password change closes the connections that used it within a heartbeat, and narrowed permissions drop the topics no longer allowed. Before, an open socket kept streaming until the server restarted.
+- 🫥 **Vanished means vanished.** A vanished player's statistics and advancements read as offline, world player counts and the `sleeping` count leave them out, a death by a vanished killer is hidden like their other events, and boss kills and raid wins don't name them, for every client without `players:moderate`.
+- 📍 **Plugins' places stay hidden.** A plugin that answers with a place itself, or inside an optional or a plain object, no longer shows coordinates to visitors, and an event whose whole payload is a place is refused at registration.
+- 📁 **Files.** Anything under `logs/` needs `logs:read` however the path is spelled, like `./logs`, and writing `ops.json` or `permissions.yml` needs `server:console` in any letter case.
+- 🔑 **Tokens.** Revoking a token takes the permissions it has, as deleting an account does, so an admin can't revoke the owner's tokens. A new `config.yml`, which holds the first token, is readable only by its owner.
+- 🌐 **Browsers.** The panel's session counts only from the panel's own origin, port included, so a page on another port of the same host can't use it. A singleplayer world refuses `Origin: null`, which sandboxed frames send.
+- ☕ **Java scripts.** The default `scripts.blockedApis` also blocks the network, the method handles that define classes or call members by name, and the file constructors that take a path as text. Servers that already have a `config.yml` keep their list: copy the new one from the default to pick it up.
+- 📝 **The audit log** keeps the text of a console command WorldAPI refused for naming a `worldapi.*` node.
+- 🧹 **Singleplayer.** The file that tells local clients where the world is goes away when the game exits, and files a killed game left behind go at the next start.
+
 ## 4.7.2
 
 - ⬆️ **Updated libraries.** WorldAPI builds on Paper 26.3 build 273, Fabric API 0.169.0, and NeoForge 26.3.0.119, with Kotlin 2.5.0, ECJ 3.47.0 for Java scripts, and the admin panel's newest packages.
