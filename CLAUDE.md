@@ -92,14 +92,15 @@ A world route keeps one declaration per platform: `routes/PaperEndpoints.kt` lis
 2. A real Paper with the jar, started and stopped by the script, which fails on any error about the plugin:
    ```sh
    ./gradlew :paper:smokeJar
-   python3 -I .claude/scripts/paper_smoke.py --game 26.3 --plugin paper/build/libs/worldapi-paper-dev.jar --plugin paper/build/libs/worldapi-smoke.jar --modrinth plan --expect "Listening on .* endpoints" --expect "Registered extension: WorldAPI" --expect "shares smoke_found: 1 resources" --expect "shares smoke_code: 1 resources, 1 topics, 1 actions" --expect "shares smoke_legacy: 1 resources" --expect "Published ping: true" --ignore 'Plan\] Failed to enable geolocation'
+   python3 -I .claude/scripts/paper_smoke.py --game 26.3 --plugin paper/build/libs/worldapi-paper-dev.jar --plugin paper/build/libs/worldapi-smoke.jar --modrinth plan --check .claude/scripts/worldapi_checks.py --expect "Listening on .* endpoints" --expect "Registered extension: WorldAPI" --expect "shares smoke_found: 1 resources" --expect "shares smoke_code: 1 resources, 1 topics, 1 actions" --expect "shares smoke_legacy: 1 resources" --expect "Published ping: true" --ignore 'Plan\] Failed to enable geolocation'
    ```
+   `--check .claude/scripts/worldapi_checks.py` gives WorldAPI a `config.yml` with a token, a free port, and `shell.enabled` before the start, then calls the endpoints once the server is up: `/server`'s `phase`, the startup report, writes with `dryRun`, the tree, search, uploads, operations, zips, and the shell. A new endpoint an agent relies on gets a check there.
    `worldapi-smoke.jar` (`paper/src/smoke`, never released) is a Kotlin expansion plugin with its own Kotlin inside: an API 2 `object` WorldAPI finds through `META-INF/services`, one it registers in code with an event it publishes on the first tick and an action, and an API 1 expansion in Java that checks the compatibility layer.
    Pass `--game` the version the project targets, and `--build` to pin a Paper build. The script downloads Paper and Modrinth plugins into `~/.cache/paper-smoke` and keeps the server folder when something fails.
    The mods' dedicated servers, the same way:
    ```sh
-   python3 -I .claude/scripts/fabric_smoke.py --game 26.3 --mod fabric/build/libs/worldapi-fabric-dev.jar --modrinth fabric-api --expect "Listening on .* endpoints"
-   python3 -I .claude/scripts/neoforge_smoke.py --game 26.3 --mod neoforge/build/libs/worldapi-neoforge-dev.jar --expect "Listening on .* endpoints"
+   python3 -I .claude/scripts/fabric_smoke.py --game 26.3 --mod fabric/build/libs/worldapi-fabric-dev.jar --modrinth fabric-api --check .claude/scripts/worldapi_checks.py --expect "Listening on .* endpoints"
+   python3 -I .claude/scripts/neoforge_smoke.py --game 26.3 --mod neoforge/build/libs/worldapi-neoforge-dev.jar --check .claude/scripts/worldapi_checks.py --expect "Listening on .* endpoints"
    ```
    Plan reports a failing extension method only as a warning and a file in `plugins/Plan/logs/`, which the script doesn't catch: after a change to `plan/`, add `--keep` and check that folder is empty. Player values appear only once a player joins.
 3. Endpoints and the WebSocket need a running server to call: the Docker compose snippet on the wiki's “Installation” page, then `curl` with the admin token from its `config.yml`. After a release reaches Moonlands, `curl -s https://minecraft.mairwunnx.com/worldapi/api/v1/server` shows its `worldApiVersion`, and the site and `scripts/live-check.mjs` in minecraft-mcp read it.

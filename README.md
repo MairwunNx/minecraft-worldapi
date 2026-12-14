@@ -26,14 +26,14 @@ WorldAPI feeds the site of Moonlands, my hard survival server with friends: the 
 
 ## What you get
 
-- 📡 **129 REST operations** for the server and its load, its commands, worlds, blocks one by one or a whole area at once, chests, entities, players online and offline with their inventories, statistics, advancements, recipes, leaderboards, the game’s registries, and the event history.
+- 📡 **139 REST operations** for the server and its load, its commands, worlds, blocks one by one or a whole area at once, chests, entities, players online and offline with their inventories, statistics, advancements, recipes, leaderboards, the game’s registries, and the event history.
 - ⚡ **A live feed** over WebSocket with 40 topics: joins, deaths, advancements, the console, positions, weather, boss kills, raids, and more.
 - 📣 **Webhooks to your chat.** Joins, deaths, advancements, raids, and restarts go to Discord, Telegram, Slack, Microsoft Teams, Google Chat, or any URL, in English, Russian, Spanish, Portuguese, or German. Set one up in game with a few clicks in chat, or in the admin panel.
 - 🤖 **An AI agent in one click.** Make an MCP connection in game or in the panel, and copy a ready setup for Claude Code, Codex, Cursor, or OpenCode, for every project on your machine or just one. The agent works through [minecraft-mcp](https://github.com/MairwunNx/minecraft-mcp).
 - 🖥️ **An admin panel** in the browser: live load, the console, chat, players, worlds, files, plugins, tokens, webhooks, and the audit log. Everyday work no longer needs SSH.
 - ↩️ **Undo for the API.** When an agent or a script sets blocks, fills an area, or changes a chest through the API, one call puts it back, until the server stops.
 - 🏆 **Live statistics.** Leaderboards move while people play, not at the next autosave, and any vanilla statistic can be one.
-- 🗂️ **Configs and logs as files**, read by page or by search and changed by key, with a backup of every previous version.
+- 🗂️ **Every server file, and the shell.** Find, read, and edit any file on the server, with a syntax check, the diff before you save, and a backup of every version. Upload and download files and whole folders, fetch a plugin from its link, and, once you turn it on, run shell commands in the server folder.
 - 🔑 **Safe by default.** A public site reads without a token and never sees coordinates, inventories, or chat. Everything else takes a token with the right permissions.
 - 🔌 **Other plugins’ data, too.** Plugins share their own resources and live events through WorldAPI, with a small Java library from Maven Central or with none at all.
 - 🎮 **Singleplayer too.** Put the mod in your game, and an AI agent answers questions about the world you’re playing right now: where the nearest village is, what’s in your chests, what you’re looking at.

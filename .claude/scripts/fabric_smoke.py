@@ -108,6 +108,7 @@ def main():
     parser.add_argument("--dir", help="the server folder; a temporary one by default")
     parser.add_argument("--java", default="java")
     parser.add_argument("--timeout", type=int, default=300, help="seconds to wait for the server to start")
+    parser.add_argument("--check", help="a Python script the server folder goes to: 'prepare <folder>' before the start, 'check <folder>' once it's up; a non-zero exit fails the run")
     parser.add_argument("--keep", action="store_true", help="keep the server folder")
     args = parser.parse_args()
 
@@ -121,6 +122,10 @@ def main():
         file.write("eula=true\n")
     with open(os.path.join(folder, "server.properties"), "w") as file:
         file.write(f"online-mode=false\nserver-port={free_port()}\nspawn-protection=0\n")
+
+    check_env = dict(os.environ, SMOKE_PLATFORM="fabric")
+    if args.check:
+        subprocess.run([sys.executable, "-I", args.check, "prepare", folder], env=check_env, check=True)
 
     log_path = os.path.join(folder, "smoke.log")
     process = subprocess.Popen([args.java, "-Xmx2G", "-jar", launcher, "nogui"], cwd=folder,
@@ -147,6 +152,7 @@ def main():
     up = started.wait(args.timeout)
     if up:
         time.sleep(3)
+        checked = subprocess.run([sys.executable, "-I", args.check, "check", folder], env=check_env).returncode == 0 if args.check else True
         for command in args.command:
             console(command)
             time.sleep(2)
@@ -160,6 +166,8 @@ def main():
     reader.join(10)
 
     problems = [] if up else ["the server didn't start"]
+    if up and not checked:
+        problems.append(f"{os.path.basename(args.check)} failed")
     # A stack trace names the mod's package on an "at" line; the loader and the game name a broken mod by its id.
     packages = set()
     for jar in tested.values():

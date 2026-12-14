@@ -1,10 +1,10 @@
 ---
 id: TASK-1
 title: 'Эпик: файлы и администрирование сервера для ИИ-агентов'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T16:41:33Z'
-updated_date: '2026-12-14T19:40:47Z'
+updated_date: '2026-12-14T21:59:54Z'
 labels:
   - epic
 milestone: m-0
@@ -40,3 +40,9 @@ ordinal: 1000
 - **API отдаёт JSON, компактный текст для модели делает minecraft-mcp.** Поля, которые читает панель, не убираются.
 - Каждая подзадача сама обновляет `docs/openapi.json` (`WORLDAPI_UPDATE_OPENAPI=1 ./gradlew test`), свою страницу вики и CHANGELOG.md под «## 4.9.0».
 <!-- SECTION:DESCRIPTION:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Все 17 подзадач выполнены. WorldAPI 4.9.0 даёт агенту доступ к любым файлам сервера: список деревом, поиск, запись с diff, dryRun, проверкой синтаксиса и apply, операции, zip, загрузку и fetch, SNBT. Ещё в 4.9.0 вошли оболочка за host:execute и shell.enabled, ожидание перезапуска по bootId и отчёт о загрузке. Панель умеет всё то же. Smoke-проверки трёх платформ и сценарий агента на Paper в Docker проходят (TASK-1.16). Релиз 4.9.0 запускает владелец. Инструменты для этих эндпоинтов делает парный эпик TASK-1 в minecraft-mcp.
+<!-- SECTION:FINAL_SUMMARY:END -->
