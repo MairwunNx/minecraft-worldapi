@@ -23,6 +23,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { InsecureBanner } from "./insecure-banner";
+import { RestartWatch } from "./restart-watch";
 import { auth } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -200,6 +201,7 @@ export const Layout = () => {
       <main className="mx-auto w-full max-w-7xl min-w-0 px-4 py-5 sm:px-6 lg:py-7">
         <InsecureBanner className="mb-5" />
         <Outlet />
+        <RestartWatch />
       </main>
     </div>
   );

@@ -8518,6 +8518,74 @@
             }
         },
         "/server/shell": {
+            "get": {
+                "operationId": "getServerShell",
+                "summary": "Whether shell commands run here, and their limits",
+                "description": "`enabled` is config.yml shell.enabled: while it's false, POST answers 403 shell_disabled. Singleplayer worlds don't have this endpoint.\n\nPermission: `host:execute`.",
+                "tags": [
+                    "Server"
+                ],
+                "x-scope": "host:execute",
+                "security": [
+                    {
+                        "bearer": [
+                            "host:execute"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ShellInfo"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Missing or unknown token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The token lacks the permission",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Rate limit hit; see Retry-After",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "The server thread didn't answer in time",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
             "post": {
                 "operationId": "postServerShell",
                 "summary": "Run a shell command in the server folder",
@@ -20957,6 +21025,37 @@
                 },
                 "required": [
                     "command"
+                ],
+                "additionalProperties": false
+            },
+            "ShellInfo": {
+                "type": "object",
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "shell": {
+                        "type": "string"
+                    },
+                    "defaultTimeoutSeconds": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "maxTimeoutSeconds": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "maxRunning": {
+                        "type": "integer",
+                        "format": "int32"
+                    }
+                },
+                "required": [
+                    "enabled",
+                    "shell",
+                    "defaultTimeoutSeconds",
+                    "maxTimeoutSeconds",
+                    "maxRunning"
                 ],
                 "additionalProperties": false
             },

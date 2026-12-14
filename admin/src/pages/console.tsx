@@ -1,17 +1,19 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowDownToLine, Pause, Play, SendHorizontal, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { client, data } from "@/api/client";
 import { ErrorBox, LiveBadge, PageHeader } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { time } from "@/lib/format";
 import { showError } from "@/lib/forms";
 import { useCan } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { useTopic } from "@/lib/ws";
+import { ShellTab } from "./shell";
 
 interface LogLine {
   at: string;
@@ -39,7 +41,38 @@ const levelClass = (level: string) => {
 
 let ids = 0;
 
+/**
+ * The game's console, and with host:execute a Shell tab for commands on the host. Both stay mounted while the other
+ * shows, so switching keeps the console's lines and the shell's history.
+ */
 export const ConsolePage = () => {
+  const { t } = useTranslation();
+  const can = useCan();
+  const [tab, setTab] = useState<"console" | "shell">("console");
+  const tabs = can("host:execute") && (
+    <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
+      <TabsList>
+        <TabsTrigger value="console">{t("console.tab")}</TabsTrigger>
+        <TabsTrigger value="shell">{t("shell.tab")}</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+  return (
+    <>
+      <div className={cn(tab !== "console" && "hidden")}>
+        <ConsoleView tabs={tabs} />
+      </div>
+      {tab === "shell" && (
+        <div>
+          <PageHeader title={t("console.title")} description={t("shell.description")} actions={tabs} />
+          <ShellTab />
+        </div>
+      )}
+    </>
+  );
+};
+
+const ConsoleView = ({ tabs }: { tabs: ReactNode }) => {
   const { t } = useTranslation();
   const can = useCan();
   const reads = can("logs:read");
@@ -91,7 +124,16 @@ export const ConsolePage = () => {
 
   return (
     <div className="flex flex-col gap-3">
-      <PageHeader title={t("console.title")} description={reads ? t("console.text") : t("console.noLogs")} actions={reads && <LiveBadge paused={paused} />} />
+      <PageHeader
+        title={t("console.title")}
+        description={reads ? t("console.text") : t("console.noLogs")}
+        actions={
+          <>
+            {tabs}
+            {reads && <LiveBadge paused={paused} />}
+          </>
+        }
+      />
       {history.error && <ErrorBox error={history.error} />}
       <div className="flex flex-wrap gap-2">
         <Input className="min-w-0 flex-1 basis-48" placeholder={t("console.filter")} aria-label={t("console.filter")} value={filter} onChange={(event) => setFilter(event.target.value)} />

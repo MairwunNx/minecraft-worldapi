@@ -8,6 +8,7 @@ import com.mairwunnx.worldapi.api.notFound
 import com.mairwunnx.worldapi.core.Shell
 import com.mairwunnx.worldapi.files.ServerFiles.Access
 import com.mairwunnx.worldapi.model.ShellCommand
+import com.mairwunnx.worldapi.model.ShellInfo
 import com.mairwunnx.worldapi.model.ShellResult
 import io.ktor.http.HttpStatusCode
 import kotlin.io.path.isDirectory
@@ -18,6 +19,13 @@ import kotlinx.coroutines.runInterruptible
 const val SHELL_PATH = "/server/shell"
 
 val shellRoutes = endpoints("Server", Scope.SERVER_READ) {
+    get<ShellInfo>(
+        SHELL_PATH, "Whether shell commands run here, and their limits", scope = Scope.HOST_EXECUTE,
+        description = "`enabled` is config.yml shell.enabled: while it's false, POST answers 403 shell_disabled. Singleplayer worlds don't have this endpoint.",
+    ) {
+        ShellInfo(config.shell.enabled, Shell.name, Shell.DEFAULT_TIMEOUT_SECONDS, Shell.MAX_TIMEOUT_SECONDS, Shell.MAX_RUNNING)
+    }
+
     post<ShellCommand, ShellResult>(
         SHELL_PATH, "Run a shell command in the server folder", Scope.HOST_EXECUTE,
         description = "Runs `command` with /bin/sh -c on Linux and macOS, or cmd.exe /c on Windows (`shell` in the answer says which), as the user the server runs as. " +

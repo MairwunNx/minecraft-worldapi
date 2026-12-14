@@ -173,6 +173,38 @@
     "save": "Save worlds",
     "saved": "Every world and player saved"
   },
+  "restartWatch": {
+    "title": "Restarting the server",
+    "stopTitle": "Stopping the server",
+    "doneTitle": "The server is running again",
+    "text": "The panel follows the server until it runs again. You can hide this window: it tells you when the server is back.",
+    "doneText": "This is how the new run loaded.",
+    "stages": "Restart stages",
+    "stage": {
+      "stopping": "Stopping",
+      "down": "Unavailable",
+      "starting": "Loading",
+      "running": "Running"
+    },
+    "stopped": "The server stopped. If whatever runs it starts it again, this window follows.",
+    "slow": "Still unavailable. Whatever runs the server must start it again, such as Docker’s restart policy or a start script loop. Check the host if it doesn’t come back.",
+    "hide": "Hide",
+    "close": "Close",
+    "backToast": "The server is running again",
+    "report": "Startup report",
+    "loaded": "Loaded in {{seconds}} s.",
+    "loadedUnknown": "The load time isn’t known.",
+    "previous": "The run before took {{seconds}} s.",
+    "notEnabled_one": "{{count}} plugin or mod didn’t enable",
+    "notEnabled_other": "{{count}} plugins or mods didn’t enable",
+    "allEnabled": "Every plugin and mod enabled.",
+    "counts": "Errors: {{errors}}, warnings: {{warnings}}, while the server loaded.",
+    "errors_one": "{{count}} error",
+    "errors_other": "{{count}} errors",
+    "warnings_one": "{{count}} warning",
+    "warnings_other": "{{count}} warnings",
+    "noLines": "Your account can’t read the console, so the lines themselves stay hidden."
+  },
   "players": {
     "title": "Players",
     "total_one": "{{count}} player has played here",
@@ -338,6 +370,7 @@
     "unlisted": "Removed from the whitelist"
   },
   "console": {
+    "tab": "Console",
     "title": "Console",
     "text": "What the server prints, live, with WorldAPI’s tokens blanked out.",
     "noLogs": "Your account can run commands but not read the console.",
@@ -361,6 +394,24 @@
     "noOutput": "Done, without output.",
     "failed": "The command failed.",
     "suggestions": "Commands that fit"
+  },
+  "shell": {
+    "tab": "Shell",
+    "description": "Commands on the host, in the server folder, as the user the server runs as.",
+    "text": "{{shell}} runs each command in the server folder, or in the folder you name. It sees the server’s environment variables, such as passwords Docker passes in, and can’t ask you anything: input ends at once.",
+    "off": "Shell commands are off on this server.",
+    "offText": "Someone with access to the host turns them on in WorldAPI’s <code>config.yml</code> and runs <code>/worldapi reload</code>. Your account already has host:execute.",
+    "empty": "No commands yet. The ones you run stay here until you close the panel.",
+    "command": "Command, such as df -h",
+    "cwd": "Folder, such as plugins",
+    "timeout": "Time limit, s",
+    "run": "Run",
+    "running": "Running…",
+    "noOutput": "No output.",
+    "exit": "Exit code {{code}}",
+    "timedOut": "Ran out of time and was stopped",
+    "truncated": "the middle of the output was cut",
+    "clear": "Clear the history"
   },
   "chat": {
     "title": "Chat",

@@ -390,6 +390,19 @@ data class DatapackView(
     val source: String? = null,
 )
 
+/** Whether POST /server/shell runs commands here, and within which limits. */
+@Serializable
+data class ShellInfo(
+    /** config.yml shell.enabled, which only someone on the host turns on. */
+    val enabled: Boolean,
+    /** `/bin/sh` or `cmd.exe`. */
+    val shell: String,
+    val defaultTimeoutSeconds: Int,
+    val maxTimeoutSeconds: Int,
+    /** Commands that may run at once. */
+    val maxRunning: Int,
+)
+
 /** A command for POST /server/shell. */
 @Serializable
 data class ShellCommand(

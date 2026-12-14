@@ -9,6 +9,7 @@ import com.mairwunnx.worldapi.routes.shellRoutes
 import com.mairwunnx.worldapi.store.Audit
 import com.mairwunnx.worldapi.ws.WebSocketHub
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -97,6 +98,20 @@ class ShellRoutesTest {
             assertEquals(HttpStatusCode.Forbidden, off.status)
             assertEquals("shell_disabled", code(off.bodyAsText()))
             assertContains(off.bodyAsText(), "shell.enabled")
+        }
+    }
+
+    @Test
+    fun `tells whether the shell is on, to host execute only`() {
+        test {
+            val info = json(client.get("/api/v1/server/shell") { bearerAuth(owner) }.bodyAsText())
+            assertEquals("true", info["enabled"]!!.jsonPrimitive.content)
+            assertEquals("/bin/sh", info["shell"]!!.jsonPrimitive.content)
+            assertEquals("600", info["maxTimeoutSeconds"]!!.jsonPrimitive.content)
+            assertEquals("missing_scope", code(client.get("/api/v1/server/shell") { bearerAuth(writer) }.bodyAsText()))
+        }
+        test(config.copy(shell = ShellSettings())) {
+            assertEquals("false", json(client.get("/api/v1/server/shell") { bearerAuth(owner) }.bodyAsText())["enabled"]!!.jsonPrimitive.content)
         }
     }
 
