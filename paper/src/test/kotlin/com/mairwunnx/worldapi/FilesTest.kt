@@ -270,5 +270,7 @@ class FilesTest {
     fun `line diff counts added and removed lines`() {
         assertEquals(1 to 1, lineDiff("a\nb\nc", "a\nB\nc"))
         assertEquals(2 to 0, lineDiff("a", "a\nb\nc"))
+        assertEquals(1 to 0, lineDiff("", "a"))
+        assertEquals(0 to 1, lineDiff("a", ""))
     }
 }

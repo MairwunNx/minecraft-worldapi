@@ -236,8 +236,10 @@ private suspend fun ApiCall<*>.applyList(files: ServerFiles, file: Path, before:
 
 /** Lines only in [after] and only in [before], counted as multisets: rough, but enough to see what a write did. */
 fun lineDiff(before: String, after: String): Pair<Int, Int> {
-    val old = before.lines().groupingBy { it }.eachCount()
-    val new = after.lines().groupingBy { it }.eachCount()
+    // An empty file has no lines, not one empty line: a created file adds its lines and removes none.
+    fun lines(text: String) = if (text.isEmpty()) emptyList() else text.lines()
+    val old = lines(before).groupingBy { it }.eachCount()
+    val new = lines(after).groupingBy { it }.eachCount()
     val added = new.entries.sumOf { (line, count) -> (count - (old[line] ?: 0)).coerceAtLeast(0) }
     val removed = old.entries.sumOf { (line, count) -> (count - (new[line] ?: 0)).coerceAtLeast(0) }
     return added to removed
