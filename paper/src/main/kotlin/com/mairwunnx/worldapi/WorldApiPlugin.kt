@@ -59,6 +59,23 @@ import org.bukkit.plugin.java.JavaPlugin
 import com.mairwunnx.worldapi.bukkit.findKnown
 import com.mairwunnx.worldapi.bukkit.ref
 import java.util.concurrent.TimeUnit
+import com.mairwunnx.worldapi.admin.AdminAccounts
+import com.mairwunnx.worldapi.admin.Icons
+import com.mairwunnx.worldapi.files.ServerFiles
+import java.nio.file.Path
+import com.mairwunnx.worldapi.command.HubMenu
+import com.mairwunnx.worldapi.connections.WebhookWizard
+import com.mairwunnx.worldapi.command.ConnectionCommands
+import org.bukkit.entity.Player
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
+import com.mairwunnx.worldapi.connections.McpChat
+import com.mairwunnx.worldapi.command.HubActions
+import com.mairwunnx.worldapi.command.TokenLine
+import com.mairwunnx.worldapi.command.AccountLine
+import net.kyori.adventure.text.format.TextDecoration
+import net.kyori.adventure.text.event.ClickEvent
+import net.kyori.adventure.text.event.HoverEvent
 
 class WorldApiPlugin : JavaPlugin() {
     private val config = AtomicReference<WorldApiConfig>()
@@ -104,9 +121,9 @@ class WorldApiPlugin : JavaPlugin() {
         } catch (error: Exception) {
             logger.severe("tokens.yml is invalid, so in-game tokens don't work until it's fixed: ${error.message}")
         }
-        api = PaperApi(server, main, history, bus, Statistics(server, main), Experience(store), scripts, tokens, config, pluginMeta.version, vanished, Extensions(bus, main, logger), Tamed(store), com.mairwunnx.worldapi.admin.AdminAccounts(store),
-            com.mairwunnx.worldapi.admin.Icons(dataFolder.toPath().resolve("cache"), { server.minecraftVersion }, logger),
-            com.mairwunnx.worldapi.files.ServerFiles(java.nio.file.Path.of(""), dataFolder.toPath(), dataFolder.toPath().resolve("backups"), hidden = { config.get().files.hidden }),
+        api = PaperApi(server, main, history, bus, Statistics(server, main), Experience(store), scripts, tokens, config, pluginMeta.version, vanished, Extensions(bus, main, logger), Tamed(store), AdminAccounts(store),
+            Icons(dataFolder.toPath().resolve("cache"), { server.minecraftVersion }, logger),
+            ServerFiles(Path.of(""), dataFolder.toPath(), dataFolder.toPath().resolve("backups"), hidden = { config.get().files.hidden }),
             webhooks = Webhooks(config::get, pluginMeta.version, logger, WebhookStore(store).apply { load() }), dataFolder = dataFolder.toPath())
         warnLegacy(loaded)
         stopConsole = try {
@@ -247,11 +264,11 @@ class WorldApiPlugin : JavaPlugin() {
         }
     }
 
-    private var hubMenu: com.mairwunnx.worldapi.command.HubMenu? = null
+    private var hubMenu: HubMenu? = null
 
     /** The webhook wizard; its answers go back to the player on the server thread. */
-    private val wizard: com.mairwunnx.worldapi.connections.WebhookWizard by lazy {
-        com.mairwunnx.worldapi.connections.WebhookWizard(
+    private val wizard: WebhookWizard by lazy {
+        WebhookWizard(
             { api }, scope,
             reply = { player, lines ->
                 server.scheduler.runTask(this, Runnable { server.getPlayer(player)?.let { online -> lines.components().forEach(online::sendMessage) } })
@@ -264,10 +281,10 @@ class WorldApiPlugin : JavaPlugin() {
         )
     }
 
-    private fun connections() = object : com.mairwunnx.worldapi.command.ConnectionCommands {
-        override fun webhook(player: org.bukkit.entity.Player, args: List<String>) = wizard.command(player.uniqueId, player.name, args)
+    private fun connections() = object : ConnectionCommands {
+        override fun webhook(player: Player, args: List<String>) = wizard.command(player.uniqueId, player.name, args)
 
-        override fun mcp(player: org.bukkit.entity.Player, name: String, group: String?) {
+        override fun mcp(player: Player, name: String, group: String?) {
             val settings = config.get()
             val chosen = group ?: "viewer"
             val problem = when {
@@ -276,39 +293,39 @@ class WorldApiPlugin : JavaPlugin() {
                 !settings.auth.resolver.contains(chosen) -> "There is no group or permission $chosen."
                 else -> null
             }
-            if (problem != null) return player.sendMessage(net.kyori.adventure.text.Component.text(problem, net.kyori.adventure.text.format.NamedTextColor.RED))
+            if (problem != null) return player.sendMessage(Component.text(problem, NamedTextColor.RED))
             val token = api.tokens.issue(name, listOf(chosen), player.name, null, kind = "mcp")
             logger.info("${player.name} made the MCP connection \"$name\" ($chosen)")
-            com.mairwunnx.worldapi.connections.McpChat.lines(name, chosen, token, settings).components().forEach(player::sendMessage)
+            McpChat.lines(name, chosen, token, settings).components().forEach(player::sendMessage)
         }
     }
 
     /** The menu behind `/worldapi`, made once and registered for its clicks and chat prompts. */
-    private fun hub(tokens: TokenCommands): com.mairwunnx.worldapi.command.HubMenu = hubMenu ?: com.mairwunnx.worldapi.command.HubMenu(this, object : com.mairwunnx.worldapi.command.HubActions {
+    private fun hub(tokens: TokenCommands): HubMenu = hubMenu ?: HubMenu(this, object : HubActions {
         override fun status() = this@WorldApiPlugin.status()
 
-        override fun tokens(): List<com.mairwunnx.worldapi.command.TokenLine> {
+        override fun tokens(): List<TokenLine> {
             val now = Instant.now()
-            return config.get().auth.tokens.map { com.mairwunnx.worldapi.command.TokenLine(it.name, it.scopes, "From config.yml", issued = false) } +
+            return config.get().auth.tokens.map { TokenLine(it.name, it.scopes, "From config.yml", issued = false) } +
                 api.tokens.tokens.map {
                     val expiry = when {
                         it.expired(now) -> "Expired ${it.expiresAt!!.take(10)}"
                         it.expiresAt != null -> "Expires ${it.expiresAt!!.take(10)}"
                         else -> "Never expires"
                     }
-                    com.mairwunnx.worldapi.command.TokenLine(it.name, it.scopes, "$expiry, made by ${it.createdBy}", issued = true)
+                    TokenLine(it.name, it.scopes, "$expiry, made by ${it.createdBy}", issued = true)
                 }
         }
 
         override fun accounts() = kotlinx.coroutines.runBlocking { api.accounts.list() }.map {
             val seen = it.lastLoginAt?.let { at -> "last sign-in " + Instant.ofEpochMilli(at).toString().take(10) } ?: "never signed in"
-            com.mairwunnx.worldapi.command.AccountLine(it.name, it.groups, "Made by ${it.createdBy}, $seen")
+            AccountLine(it.name, it.groups, "Made by ${it.createdBy}, $seen")
         }
 
         override fun groups() = config.get().auth.let { auth -> auth.groups.keys.associateWith { group -> auth.resolver.resolve(listOf(group)).sortedBy { it.ordinal }.map { it.id } } }
         override fun reload() = this@WorldApiPlugin.reload()
-        override fun adminCode(player: org.bukkit.entity.Player) { tokens.adminCode(player, null)?.let { player.sendMessage(net.kyori.adventure.text.Component.text(it, net.kyori.adventure.text.format.NamedTextColor.RED)) } }
-        override fun createToken(player: org.bukkit.entity.Player, name: String) = tokens.create(player, name)
+        override fun adminCode(player: Player) { tokens.adminCode(player, null)?.let { player.sendMessage(Component.text(it, NamedTextColor.RED)) } }
+        override fun createToken(player: Player, name: String) = tokens.create(player, name)
         override fun revokeToken(name: String) = tokens.revoke(name)
     }).also {
         hubMenu = it
@@ -318,7 +335,7 @@ class WorldApiPlugin : JavaPlugin() {
     private fun tokenCommands(menu: TokenMenu) = object : TokenCommands {
         private val namePattern = Regex("[A-Za-z0-9_-]{1,32}")
 
-        override fun create(player: org.bukkit.entity.Player, name: String): String? {
+        override fun create(player: Player, name: String): String? {
             if (!namePattern.matches(name)) return "Names are 1–32 letters, digits, dashes, or underscores."
             if (config.get().auth.tokens.any { it.name == name } || api.tokens.tokens.any { it.name == name }) return "A token named $name already exists."
             menu.open(player, name)
@@ -350,7 +367,7 @@ class WorldApiPlugin : JavaPlugin() {
 
         override fun groupNames() = config.get().auth.groups.keys.toList()
 
-        override fun adminCode(player: org.bukkit.entity.Player, group: String?): String? {
+        override fun adminCode(player: Player, group: String?): String? {
             val groups = config.get().auth.groups
             // A quick read on the server thread: the command needs the answer now, and SQLite answers in microseconds.
             val (accounts, existing) = kotlinx.coroutines.runBlocking { api.accounts.count() to api.accounts.find(player.name) }
@@ -362,34 +379,34 @@ class WorldApiPlugin : JavaPlugin() {
                 api.accounts.issueCode(player.name, player.uniqueId.toString(), listOf(chosen), player.name)
             }
             logger.info("${player.name} got an admin panel code" + if (existing != null) " to reset their password" else " for an account in group $chosen")
-            player.sendMessage(net.kyori.adventure.text.Component.text(
+            player.sendMessage(Component.text(
                 if (existing != null) "A code to set a new password for your panel account ${player.name}, good for 30 minutes:"
                 else "A code for a panel account ${player.name} in group $chosen, good for 30 minutes:",
-                net.kyori.adventure.text.format.NamedTextColor.GREEN,
+                NamedTextColor.GREEN,
             ))
             player.sendMessage(
-                net.kyori.adventure.text.Component.text("[$code]", net.kyori.adventure.text.format.NamedTextColor.AQUA, net.kyori.adventure.text.format.TextDecoration.BOLD)
-                    .clickEvent(net.kyori.adventure.text.event.ClickEvent.copyToClipboard(code))
-                    .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(net.kyori.adventure.text.Component.text("Copies the code"))),
+                Component.text("[$code]", NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .clickEvent(ClickEvent.copyToClipboard(code))
+                    .hoverEvent(HoverEvent.showText(Component.text("Copies the code"))),
             )
             val url = config.get().panel.publicUrl.trim().trimEnd('/')
             if (url.isNotEmpty()) {
                 player.sendMessage(
-                    net.kyori.adventure.text.Component.text("[Open the admin panel]", net.kyori.adventure.text.format.NamedTextColor.GREEN, net.kyori.adventure.text.format.TextDecoration.BOLD)
-                        .clickEvent(net.kyori.adventure.text.event.ClickEvent.openUrl("$url/admin/?code=$code"))
-                        .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(net.kyori.adventure.text.Component.text("$url/admin/, with the code filled in"))),
+                    Component.text("[Open the admin panel]", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .clickEvent(ClickEvent.openUrl("$url/admin/?code=$code"))
+                        .hoverEvent(HoverEvent.showText(Component.text("$url/admin/, with the code filled in"))),
                 )
-                player.sendMessage(net.kyori.adventure.text.Component.text("Then pick a password of at least 10 characters.", net.kyori.adventure.text.format.NamedTextColor.GRAY))
+                player.sendMessage(Component.text("Then pick a password of at least 10 characters.", NamedTextColor.GRAY))
             } else {
-                player.sendMessage(net.kyori.adventure.text.Component.text("Open WorldAPI's /admin page, choose \"I have a code\", and enter it with a password. " +
-                    "Set panel.publicUrl in config.yml, and this message brings a link.", net.kyori.adventure.text.format.NamedTextColor.GRAY))
+                player.sendMessage(Component.text("Open WorldAPI's /admin page, choose \"I have a code\", and enter it with a password. " +
+                    "Set panel.publicUrl in config.yml, and this message brings a link.", NamedTextColor.GRAY))
             }
             return null
         }
     }
 
     /** 2.x scope names still work, with the access they had; the log says what replaces them. */
-    private fun warnLegacy(settings: com.mairwunnx.worldapi.config.WorldApiConfig) {
+    private fun warnLegacy(settings: WorldApiConfig) {
         val old = (settings.auth.tokens.map { it.name to it.scopes } + api.tokens.tokens.map { it.name to it.scopes })
             .filter { (_, scopes) -> scopes.any { it in Scope.legacy && it !in settings.auth.groups } }
             .map { it.first }
