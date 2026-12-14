@@ -12,7 +12,7 @@ import kotlinx.serialization.encoding.Encoder
 enum class Scope(val id: String, val description: String) {
     SERVER_READ("server:read", "Server, worlds, blocks, entities, plugins, and performance"),
     PLAYERS_READ("players:read", "Players, statistics, advancements, sessions, and leaderboards"),
-    PLAYERS_PRIVATE("players:private", "Coordinates, inventories, ender chests, containers, and death places"),
+    PLAYERS_PRIVATE("players:private", "Coordinates, inventories, ender chests, containers, and death places, and with files:read a world's player files"),
     EVENTS_READ("events:read", "Event history and the WebSocket"),
     CHAT_READ("chat:read", "Chat in the history and on the WebSocket"),
     LOGS_READ("logs:read", "Console lines, the live console, players' commands, and files under logs/"),

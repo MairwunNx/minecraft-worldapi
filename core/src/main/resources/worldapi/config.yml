@@ -28,7 +28,7 @@ auth:
   # Clients send a token as "Authorization: Bearer <token>". A token lists permissions and groups:
   #   server:read       server, worlds, blocks, entities, plugins, performance
   #   players:read      players, statistics, advancements, sessions, leaderboards
-  #   players:private   coordinates, inventories, ender chests, containers, death places
+  #   players:private   coordinates, inventories, ender chests, containers, death places, a world's player files
   #   events:read       event history and the WebSocket
   #   chat:read         chat in the history and on the WebSocket
   #   logs:read         console lines, the live console, players' commands, files under logs/

@@ -109,6 +109,8 @@ data class FileContent(
     val modified: String,
     /** Of the file's bytes; send it back as `expectedSha256` so a write fails if the file changed meanwhile. Absent for gzip logs. */
     val sha256: String? = null,
+    /** `snbt` when WorldAPI turned the game's NBT file (.dat, .dat_old, .nbt) into SNBT text; absent for a text file. */
+    val format: String? = null,
     /** Whether the write endpoints accept it, given the caller's permissions too. */
     val writable: Boolean = false,
     val readOnlyReason: String? = null,

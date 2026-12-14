@@ -114,6 +114,22 @@ class ServerFiles(
         Access.WRITE -> readOnlyReason(path) == null
     }
 
+    /**
+     * Whether a path is a world's player files or lies inside them: `playerdata`, `advancements`, and `stats` next to a
+     * level.dat, or `players`, where the game keeps all three since 26.1. They hold where players stand and what they carry,
+     * so the routes ask `players:private` for them. Any letter case, for case-insensitive disks; a copy of a world counts too.
+     */
+    fun playerData(path: Path): Boolean {
+        val normal = path.toAbsolutePath().normalize()
+        if (normal == root || !normal.startsWith(root)) return false
+        var folder = root
+        for (part in root.relativize(normal)) {
+            if (part.toString().lowercase() in PLAYER_FOLDERS && Files.isRegularFile(folder.resolve("level.dat"))) return true
+            folder = folder.resolve(part)
+        }
+        return false
+    }
+
     /** Whether a file runs as code on the host: writing, moving, or deleting one needs `host:execute`. */
     fun program(path: Path): Boolean = path.name.substringAfterLast('.', "").lowercase() in PROGRAMS
 
@@ -143,8 +159,11 @@ class ServerFiles(
 
     // ---- Reading ----
 
-    /** Numbered lines; [nextOffset] continues where this read stopped, null at the end. */
-    class Read(val lines: List<Pair<Int, String>>, val totalLines: Int, val cutLines: Int, val matches: Int?, val nextOffset: Int?, val sha256: String?)
+    /** Numbered lines; [nextOffset] continues where this read stopped, null at the end. [format] is `snbt` for an NBT file read as SNBT. */
+    class Read(
+        val lines: List<Pair<Int, String>>, val totalLines: Int, val cutLines: Int, val matches: Int?, val nextOffset: Int?, val sha256: String?,
+        val format: String? = null,
+    )
 
     /**
      * Reads numbered lines, like an editor would show them:
@@ -152,14 +171,17 @@ class ServerFiles(
      * - or the last [tail] lines;
      * - or with [grep], up to [limit] matching lines from [offset] on, each with [context] lines around it.
      * Lines longer than [maxLineChars] are cut, and the answer stops at about [maxBytes] of text.
-     * A gzip file reads as its text. The whole file is scanned, so `totalLines` and `matches` count all of it.
+     * A gzip log reads as its text, and an NBT file ([Snbt.named], gzipped or not) as SNBT, with [sha256] of its own bytes.
+     * The whole file is scanned, so `totalLines` and `matches` count all of it.
      * A grep that runs past [grepNanos] stops with 400 `grep_timeout`.
      */
     fun read(path: Path, offset: Int, limit: Int, tail: Int?, grep: Regex?, context: Int, maxLineChars: Int, maxBytes: Int, grepNanos: Long = GREP_NANOS): Read {
-        // Rotated logs read as their text; any other gzip is a binary like the rest.
+        // Rotated logs read as their text, NBT files as SNBT; any other gzip is a binary like the rest.
         val gzip = path.name.lowercase().endsWith(".log.gz")
-        if (!gzip) checkText(path)
-        val digest = if (gzip) null else MessageDigest.getInstance("SHA-256")
+        val nbt = !gzip && Snbt.named(path) && binary(path)
+        val snbt = if (nbt) nbt(path) else null
+        if (!gzip && !nbt) checkText(path)
+        val digest = if (gzip || nbt) null else MessageDigest.getInstance("SHA-256")
         val out = ArrayList<Pair<Int, String>>()
         var total = 0
         var cut = 0
@@ -181,49 +203,63 @@ class ServerFiles(
             out += number to line
             bytes += line.length + 8
         }
-        try {
-            open(path, gzip, digest).use { reader ->
-                reader.lineSequence().forEach { text ->
-                    total++
-                    when {
-                        tail != null -> {
-                            before.addLast(total to text)
-                            if (before.size > tail) before.removeFirst()
-                        }
-                        grep == null -> when {
-                            total < offset -> {}
-                            total < offset + limit -> take(total, text)
-                            next == null -> next = total
-                        }
-                        total < offset -> {}
-                        grep.containsMatchIn(Timed(text, deadline)) -> {
-                            matches++
-                            if (shown < limit) {
-                                before.forEach { (n, t) -> take(n, t) }
-                                take(total, text)
-                                shown++
-                                after = context
-                            } else if (next == null) {
-                                next = total
-                            }
-                            before.clear()
-                        }
-                        after > 0 -> {
-                            take(total, text)
-                            after--
-                        }
-                        context > 0 -> {
-                            before.addLast(total to text)
-                            if (before.size > context) before.removeFirst()
-                        }
+        fun line(text: String) {
+            total++
+            when {
+                tail != null -> {
+                    before.addLast(total to text)
+                    if (before.size > tail) before.removeFirst()
+                }
+                grep == null -> when {
+                    total < offset -> {}
+                    total < offset + limit -> take(total, text)
+                    next == null -> next = total
+                }
+                total < offset -> {}
+                grep.containsMatchIn(Timed(text, deadline)) -> {
+                    matches++
+                    if (shown < limit) {
+                        before.forEach { (n, t) -> take(n, t) }
+                        take(total, text)
+                        shown++
+                        after = context
+                    } else if (next == null) {
+                        next = total
                     }
+                    before.clear()
+                }
+                after > 0 -> {
+                    take(total, text)
+                    after--
+                }
+                context > 0 -> {
+                    before.addLast(total to text)
+                    if (before.size > context) before.removeFirst()
                 }
             }
+        }
+        try {
+            if (snbt != null) Snbt.lines(snbt).forEach(::line)
+            else open(path, gzip, digest).use { reader -> reader.lineSequence().forEach(::line) }
         } catch (_: TimedOut) {
             grepTimeout()
         }
         if (tail != null) before.forEach { (n, t) -> take(n, t) }
-        return Read(out, total, cut, if (grep != null) matches else null, next, digest?.let { HexFormat.of().formatHex(it.digest()) })
+        val sha256 = if (nbt) digest(path).first else digest?.let { HexFormat.of().formatHex(it.digest()) }
+        return Read(out, total, cut, if (grep != null) matches else null, next, sha256, if (nbt) "snbt" else null)
+    }
+
+    /** An NBT file's root tag: 400 `binary_file` when its bytes aren't NBT, 413 `too_large` past [Snbt.MAX_BYTES] unpacked. */
+    private fun nbt(path: Path): Any = try {
+        Snbt.read(path)
+    } catch (_: Snbt.TooLarge) {
+        throw ApiException(
+            HttpStatusCode.PayloadTooLarge, "too_large",
+            "${relative(path)} holds more than ${size(Snbt.MAX_BYTES)} of NBT unpacked, or a broken length, so it doesn't read as SNBT; download it with GET /files/download",
+        )
+    } catch (error: Exception) {
+        if (error !is java.io.IOException && error !is IllegalArgumentException) throw error
+        badRequest("${relative(path)} is binary (${path.fileSize()} bytes) and not NBT the game writes (${error.message ?: error.javaClass.simpleName}), so it doesn't read as lines; download it with GET /files/download", "binary_file")
     }
 
     private fun open(path: Path, gzip: Boolean, digest: MessageDigest?): BufferedReader {
@@ -1174,6 +1210,9 @@ class ServerFiles(
             "config" to "it holds the server's and the mods' configs",
             "libraries" to "it holds the libraries the server starts with",
         )
+
+        /** A world's folders of player files, next to its level.dat. */
+        private val PLAYER_FOLDERS = setOf("playerdata", "advancements", "stats", "players")
 
         /** Files the server writes by itself; ops, the whitelist, and bans instead go through [ServerLists]. */
         private val SERVER_OWNED = setOf("usercache.json", "version_history.json")

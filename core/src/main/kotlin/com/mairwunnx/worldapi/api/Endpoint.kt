@@ -109,9 +109,9 @@ class EndpointGroup<A : WorldApi>(val tag: String, val read: Scope) {
     /** A GET that answers with a file or a stream of [produces] content types rather than JSON. */
     fun download(
         path: String, summary: String, description: String? = null, scope: Scope = read,
-        query: List<QueryParam> = emptyList(), orScopes: List<Scope> = emptyList(), produces: List<String>,
+        query: List<QueryParam> = emptyList(), orScopes: List<Scope> = emptyList(), also: Scope? = null, produces: List<String>,
         handler: suspend ApiCall<A>.() -> Download,
-    ) = add(HttpMethod.Get, path, summary, description, scope, query, null, null, HttpStatusCode.OK, orScopes, null, produces) { handler() }
+    ) = add(HttpMethod.Get, path, summary, description, scope, query, null, null, HttpStatusCode.OK, orScopes, also, produces) { handler() }
 
     inline fun <reified R> get(
         path: String, summary: String, description: String? = null, scope: Scope = read,

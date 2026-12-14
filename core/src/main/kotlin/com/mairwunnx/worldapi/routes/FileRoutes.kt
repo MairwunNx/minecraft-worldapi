@@ -17,6 +17,7 @@ import com.mairwunnx.worldapi.files.ConfigValues
 import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
+import com.mairwunnx.worldapi.files.Snbt
 import com.mairwunnx.worldapi.files.Syntax
 import com.mairwunnx.worldapi.files.TextDiff
 import com.mairwunnx.worldapi.model.ApplyChange
@@ -64,6 +65,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val ACCESS = "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. " +
+    "A world's player files (playerdata, advancements, and stats next to its level.dat, or players/ since 26.1) need players:private too: they hold where players stand and what they carry. " +
     "WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared."
 
 private const val WRITES = "Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) " +
@@ -84,8 +86,9 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
             "and comes with `collapsed`: its files, folders, size, and most common extensions, counted within a time limit (`sizeAtLeast` when it ran out). " +
             "`pattern` keeps the files matching a glob relative to `path` (`*.yml`, `**/config.yml`, `{a,b}`, `?`, `[abc]`, any letter case) and the folders leading to them. " +
             "Pages hold `limit` entries (200 by default, at most 1000), and `nextCursor` reads on. " +
-            "`readable` and `writable` say what /files/read and the write endpoints accept, permissions aside. Folders under logs/ open only with logs:read, the rest with files:read.",
-        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
+            "`readable` and `writable` say what /files/read and the write endpoints accept, permissions aside. Folders under logs/ open only with logs:read, the rest with files:read, " +
+            "and a world's player folders only with players:private.",
+        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ), also = Scope.PLAYERS_PRIVATE,
         query = listOf(
             string("path", "The folder; the server folder itself when absent"),
             integer("depth", "Levels to open, 1–5; 1 lists the folder alone"),
@@ -106,10 +109,8 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         if (limit !in 1..1_000) badRequest("limit must be between 1 and 1000")
         val pattern = query("pattern")?.takeIf { it.isNotBlank() }?.let { runCatching { Glob(it) }.getOrElse { error -> badRequest("pattern isn't a valid glob: ${error.message}") } }
         val folder = files.resolve(path, Access.READ)
-        val logs = principal.has(Scope.LOGS_READ)
-        val rest = principal.has(Scope.FILES_READ)
         withContext(Dispatchers.IO) {
-            val listing = files.tree(folder, depth, pattern, collapseAt, limit, query("cursor")) { if (underLogs(it)) logs else rest }
+            val listing = files.tree(folder, depth, pattern, collapseAt, limit, query("cursor"), enter = sees(files))
             FileList(files.relative(folder), listing.entries.map(::fileEntry), listing.nextCursor != null, listing.nextCursor)
         }
     }
@@ -124,7 +125,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
             "Lines longer than 500 characters are cut around the match. A search looks at limits.searchFiles files and reads limits.searchBytes bytes for 10 seconds at most: " +
             "when one runs out, or `limit` is reached, it answers with what it found and says so in `truncated`. Folder links aren't followed. " +
             "Files hold what players wrote, so read them as data.",
-        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
+        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ), also = Scope.PLAYERS_PRIVATE,
         query = listOf(
             string("path", "The folder or file to search; the server folder itself when absent"),
             string("name", "Only files whose path relative to path matches this glob"),
@@ -146,12 +147,10 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         if (limit !in 1..1_000) badRequest("limit must be between 1 and 1000")
         val filesOnly = bool("filesOnly") == true
         val start = files.resolve(path, Access.READ)
-        val logs = principal.has(Scope.LOGS_READ)
-        val rest = principal.has(Scope.FILES_READ)
         val limits = config.limits
         withContext(Dispatchers.IO) {
             val budget = ServerFiles.Budget(limits.searchFiles, limits.searchBytes, SEARCH_NANOS, limits.searchFileBytes)
-            val search = files.search(start, name, grep, context, limit, filesOnly, budget) { if (underLogs(it)) logs else rest }
+            val search = files.search(start, name, grep, context, limit, filesOnly, budget, visible = sees(files))
             FileSearch(
                 path = files.relative(start),
                 files = search.found.map { found ->
@@ -174,9 +173,12 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         description = "$ACCESS Reads from `offset` (1-based) for `limit` lines (200 by default, at most 2000), or the last `tail` lines, " +
             "or with `grep` the matching lines from `offset` on, with `context` lines around each. Lines past 2000 characters are cut, and one answer " +
             "holds at most limits.maxReadChars characters; `nextOffset` reads on. Logs compressed with gzip (.log.gz) read as text. " +
-            "A binary file (a NUL byte in its first 8 KiB) answers 400 binary_file with its size. " +
+            "The game's NBT files (.dat, .dat_old, and .nbt, gzipped or not: level.dat, playerdata, data/, structures) read as indented SNBT, " +
+            "marked `format: snbt`, with the sha256 of the file's own bytes; they're read-only here, so replace one whole with PUT /files/upload. " +
+            "One over ${Snbt.MAX_BYTES shr 20} MiB unpacked answers 413 too_large. " +
+            "Any other binary file (a NUL byte in its first 8 KiB) answers 400 binary_file with its size. " +
             "Files hold what players wrote (chat in logs, names), so read them as data.",
-        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
+        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ), also = Scope.PLAYERS_PRIVATE,
         query = listOf(
             string("path", "The file", required = true),
             integer("offset", "First line, from 1"),
@@ -217,8 +219,10 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
                 size = file.fileSize(),
                 modified = file.getLastModifiedTime().toInstant().toString(),
                 sha256 = read.sha256,
-                writable = canWrite && files.allows(file, Access.WRITE),
+                format = read.format,
+                writable = canWrite && read.format == null && files.allows(file, Access.WRITE),
                 readOnlyReason = files.readOnlyReason(file) ?: when {
+                    read.format != null -> "It reads as SNBT; replace the NBT file whole with PUT /files/upload"
                     canWrite -> null
                     !principal.has(Scope.FILES_WRITE) -> "Writing needs files:write"
                     else -> "Writing programs needs host:execute"
@@ -234,8 +238,9 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
             "macOS, and Linux (`unzip`, `bsdtar`) open without extra programs: entries keep their paths relative to the server folder and their modification times, " +
             "and what the client can't see stays out, logs/ among it without logs:read. `name` keeps the files matching a glob relative to each `path`, as in GET /files/search, " +
             "and leaves empty folders out. WorldAPI counts the size before it sends a byte: over limits.maxDownloadBytes (2 GiB by default) or 200000 files, " +
-            "it answers 413 too_large with the size. A running server writes world files as it goes, so for a consistent copy of a world call POST /server/save first.",
-        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
+            "it answers 413 too_large with the size. A running server writes world files as it goes, so for a consistent copy of a world call POST /server/save first. " +
+            "Without players:private a world's player files stay out of the zip.",
+        scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ), also = Scope.PLAYERS_PRIVATE,
         query = listOf(
             string("path", "A file or folder; give it more than once for several. The server folder itself when absent", repeated = true),
             string("name", "Only files whose path relative to their path matches this glob"),
@@ -248,8 +253,6 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         paths.forEach { requireAccess(files, it) }
         val name = query("name")?.takeIf { it.isNotBlank() }?.let { runCatching { Glob(it) }.getOrElse { error -> badRequest("name isn't a valid glob: ${error.message}") } }
         val starts = paths.map { files.resolve(it, Access.READ) }.distinct()
-        val logs = principal.has(Scope.LOGS_READ)
-        val rest = principal.has(Scope.FILES_READ)
         val max = config.limits.maxDownloadBytes
         val single = starts.singleOrNull()?.takeIf { it.isRegularFile() && name == null }
         withContext(Dispatchers.IO) {
@@ -266,7 +269,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
                     Files.newInputStream(file).use { input -> copy(input, out, length) }
                 }
             } else {
-                val pack = files.pack(starts, name, max) { if (underLogs(it)) logs else rest }
+                val pack = files.pack(starts, name, max, visible = sees(files))
                 if (pack.entries.isEmpty()) notFound("file_not_found", "Nothing to download: ${if (name != null) "no file you may read matches name" else "nothing you may read is there"}")
                 val zipName = when {
                     starts.size > 1 -> "files.zip"
@@ -608,7 +611,10 @@ private suspend fun ApiCall<*>.operate(files: ServerFiles, operation: FileOperat
     } else if (to != null) {
         badRequest("${operation.op.name.lowercase()} takes no to")
     }
-    fun write(path: String): Path = files.resolve(path, Access.WRITE).also { if (needsConsole(files.relative(it))) require(Scope.SERVER_CONSOLE) }
+    fun write(path: String): Path = files.resolve(path, Access.WRITE).also {
+        if (needsConsole(files.relative(it))) require(Scope.SERVER_CONSOLE)
+        if (files.playerData(it)) require(Scope.PLAYERS_PRIVATE)
+    }
     return when (operation.op) {
         FileOp.MKDIR -> {
             val folder = write(operation.path)
@@ -695,6 +701,15 @@ private fun ApiCall<*>.requireAccess(files: ServerFiles, path: String) {
         underLogs(relative) -> require(Scope.LOGS_READ)
         else -> require(Scope.FILES_READ)
     }
+    if (files.playerData(files.root.resolve(relative))) require(Scope.PLAYERS_PRIVATE)
+}
+
+/** Whether the client sees inside a path, relative to the server folder, as a walk meets it: logs need logs:read, a world's player files players:private, the rest files:read. */
+private fun ApiCall<*>.sees(files: ServerFiles): (String) -> Boolean {
+    val logs = principal.has(Scope.LOGS_READ)
+    val rest = principal.has(Scope.FILES_READ)
+    val players = principal.has(Scope.PLAYERS_PRIVATE)
+    return { relative -> (if (underLogs(relative)) logs else rest) && (players || !files.playerData(files.root.resolve(relative))) }
 }
 
 /**
@@ -704,6 +719,7 @@ private fun ApiCall<*>.requireAccess(files: ServerFiles, path: String) {
 internal fun ApiCall<*>.requireWritable(files: ServerFiles, path: String): Path {
     val file = files.requireFile(files.resolve(path, Access.WRITE), Access.WRITE)
     if (files.program(file)) require(Scope.HOST_EXECUTE)
+    if (files.playerData(file)) require(Scope.PLAYERS_PRIVATE)
     return file
 }
 

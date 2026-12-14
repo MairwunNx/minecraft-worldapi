@@ -8,6 +8,8 @@ import com.mairwunnx.worldapi.config.Token
 import com.mairwunnx.worldapi.config.WorldApiConfig
 import com.mairwunnx.worldapi.files.Fetcher
 import com.mairwunnx.worldapi.routes.fileRoutes
+import com.mairwunnx.worldapi.stats.Nbt
+import com.mairwunnx.worldapi.stats.NbtList
 import com.mairwunnx.worldapi.ws.WebSocketHub
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
@@ -57,6 +59,7 @@ class FileRoutesTest {
     private val owner = "owner-token-0123456789"
     private val reader = "reader-token-0123456789"
     private val logger = "logger-token-0123456789"
+    private val watcher = "watcher-token-0123456789"
     private val config = WorldApiConfig(
         auth = Auth(
             tokens = listOf(
@@ -64,6 +67,7 @@ class FileRoutesTest {
                 Token("owner", owner, listOf("owner")),
                 Token("reader", reader, listOf("files:read")),
                 Token("logger", logger, listOf("logs:read")),
+                Token("watcher", watcher, listOf("files:read", "players:private")),
             ),
         ),
         files = FileSettings(hidden = listOf("*.secret", "plugins/Private/**")),
@@ -118,6 +122,44 @@ class FileRoutesTest {
         assertContains(binary.bodyAsText(), "8 bytes")
         assertContains(binary.bodyAsText(), "/files/download")
     }
+
+    @Test
+    fun `a world's player files need players private, and NBT reads as SNBT`() = test { fake ->
+        val world = fake.root.resolve("world/playerdata").createDirectories().parent
+        Files.write(world.resolve("level.dat"), Nbt.gzip(linkedMapOf("Data" to linkedMapOf<String, Any>("LevelName" to "world"))))
+        val player = Nbt.gzip(linkedMapOf("Pos" to NbtList(6, listOf(1.0, 64.0, 2.0)), "Inventory" to NbtList(Nbt.COMPOUND, listOf(linkedMapOf<String, Any>("id" to "minecraft:diamond")))))
+        Files.write(world.resolve("playerdata/u.dat"), player)
+        world.resolve("stats").createDirectories().resolve("u.json").writeText("{\"stats\": {}}")
+        suspend fun read(token: String, path: String, vararg query: Pair<String, Any>) = client.get("/api/v1/files/read") {
+            bearerAuth(token); parameter("path", path); query.forEach { (key, value) -> parameter(key, value) }
+        }
+        val level = json(read(reader, "world/level.dat").bodyAsText())
+        assertEquals("snbt", level["format"]!!.jsonPrimitive.content)
+        assertEquals("false", level["writable"]!!.jsonPrimitive.content)
+        assertContains(level["content"]!!.jsonPrimitive.content, "Data: {LevelName: \"world\"}")
+        for (path in listOf("world/playerdata/u.dat", "world/stats/u.json", "world/playerdata")) {
+            val refused = read(reader, path)
+            assertEquals(HttpStatusCode.Forbidden, refused.status, path)
+            assertContains(refused.bodyAsText(), "players:private")
+        }
+        assertEquals(HttpStatusCode.Forbidden, list(reader, "path" to "world/playerdata").status)
+        val grep = json(read(watcher, "world/playerdata/u.dat", "grep" to "diamond").bodyAsText())
+        assertEquals("snbt", grep["format"]!!.jsonPrimitive.content)
+        assertEquals(1, grep["matches"]!!.jsonPrimitive.content.toInt())
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(player)), grep["sha256"]!!.jsonPrimitive.content)
+        // The folder shows, closed; walks, searches, and zips leave what's in it out.
+        val listed = json(list(reader, "path" to "world", "depth" to 3).bodyAsText())["entries"]!!.jsonArray.map { it.jsonObject["path"]!!.jsonPrimitive.content }
+        assertEquals(listOf("world/playerdata", "world/stats", "world/level.dat"), listed)
+        val found = client.get("/api/v1/files/search") { bearerAuth(reader); parameter("path", "world"); parameter("name", "*.*") }.bodyAsText()
+        assertFalse("u.dat" in found || "u.json" in found, found)
+        val zip = client.get("/api/v1/files/download") { bearerAuth(reader); parameter("path", "world") }.bodyAsBytes()
+        assertEquals(listOf("world/", "world/level.dat"), names(zip))
+        val full = client.get("/api/v1/files/download") { bearerAuth(watcher); parameter("path", "world") }.bodyAsBytes()
+        assertTrue("world/playerdata/u.dat" in names(full))
+        assertEquals(HttpStatusCode.Forbidden, client.get("/api/v1/files/download") { bearerAuth(reader); parameter("path", "world/playerdata/u.dat") }.status)
+    }
+
+    private fun names(zip: ByteArray) = ZipInputStream(ByteArrayInputStream(zip)).use { input -> generateSequence { input.nextEntry?.name }.toList() }
 
     @Test
     fun `a reader without host execute sees programs as read only`() = test { fake ->

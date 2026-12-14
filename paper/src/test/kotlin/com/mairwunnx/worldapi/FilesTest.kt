@@ -5,6 +5,9 @@ import com.mairwunnx.worldapi.files.ConfigValues
 import com.mairwunnx.worldapi.files.Glob
 import com.mairwunnx.worldapi.files.ServerFiles
 import com.mairwunnx.worldapi.files.ServerFiles.Access
+import com.mairwunnx.worldapi.files.Snbt
+import com.mairwunnx.worldapi.stats.Nbt
+import com.mairwunnx.worldapi.stats.NbtList
 import com.mairwunnx.worldapi.routes.numbered
 import io.ktor.http.HttpStatusCode
 import java.nio.file.Files
@@ -32,6 +35,92 @@ class FilesTest {
     private val files = ServerFiles(root, own, own.resolve("backups"))
 
     private fun status(block: () -> Unit) = assertFailsWith<ApiException> { block() }.status.value
+
+    private val player = linkedMapOf<String, Any>(
+        "DataVersion" to 4189,
+        "Pos" to NbtList(6, listOf(12.5, 64.0, -3.25)),
+        "Inventory" to NbtList(Nbt.COMPOUND, listOf(linkedMapOf<String, Any>("Slot" to 0.toByte(), "id" to "minecraft:diamond", "count" to 3))),
+        "UUID" to intArrayOf(1, 2, 3, 4),
+        "Brain" to linkedMapOf<String, Any>("memories" to linkedMapOf<String, Any>()),
+        "name with space" to "Say \"hi\"\n",
+        "Health" to 20.0f, "Air" to 300.toShort(), "Seed" to 42L,
+    )
+
+    @Test
+    fun `NBT turns into indented SNBT, a short compound or list on one line`() {
+        val expected = """
+            {
+                DataVersion: 4189,
+                Pos: [12.5d, 64.0d, -3.25d],
+                Inventory: [{Slot: 0b, id: "minecraft:diamond", count: 3}],
+                UUID: [I; 1, 2, 3, 4],
+                Brain: {memories: {}},
+                "name with space": "Say \"hi\"\n",
+                Health: 20.0f,
+                Air: 300s,
+                Seed: 42L
+            }
+        """.trimIndent()
+        // The whole compound is longer than a line, so it opens; each entry fits on one.
+        assertEquals(expected, Snbt.lines(player).joinToString("\n"))
+        val wide = Snbt.lines(linkedMapOf<String, Any>("Heights" to LongArray(60) { it * 1_000_000L })).toList()
+        assertEquals("    Heights: [L;", wide[1])
+        assertTrue(wide.all { it.length <= 100 }, wide.joinToString("\n"))
+        assertEquals(LongArray(60) { it * 1_000_000L }.joinToString(", ") { "${it}L" }, wide.drop(2).dropLast(2).joinToString(" ") { it.trim() })
+    }
+
+    @Test
+    fun `level dat, playerdata, and structures read as SNBT with offset, limit, and grep`() {
+        val world = root.resolve("world/playerdata").createDirectories().parent
+        val gzipped = Nbt.gzip(player)
+        Files.write(world.resolve("playerdata/u.dat"), gzipped)
+        Files.write(world.resolve("level.dat"), Nbt.gzip(linkedMapOf("Data" to linkedMapOf<String, Any>("LevelName" to "world"))))
+        val all = files.read(world.resolve("playerdata/u.dat"), 1, 200, null, null, 0, 2_000, 100_000)
+        assertEquals("snbt", all.format)
+        assertEquals(ServerFiles.sha256(gzipped), all.sha256)
+        assertEquals(11, all.totalLines)
+        assertEquals("    Pos: [12.5d, 64.0d, -3.25d],", all.lines[2].second)
+        val page = files.read(world.resolve("playerdata/u.dat"), 3, 2, null, null, 0, 2_000, 100_000)
+        assertEquals(listOf(3, 4), page.lines.map { it.first })
+        assertEquals(5, page.nextOffset)
+        val grep = files.read(world.resolve("playerdata/u.dat"), 1, 10, null, Regex("diamond"), 1, 2_000, 100_000)
+        assertEquals(1, grep.matches)
+        assertEquals(listOf(3, 4, 5), grep.lines.map { it.first })
+        assertEquals(listOf(1 to "{", 2 to "    Data: {LevelName: \"world\"}", 3 to "}"), files.read(world.resolve("level.dat"), 1, 200, null, null, 0, 2_000, 100_000).lines)
+        // A structure saved without gzip reads the same.
+        val raw = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPInputStream(gzipped.inputStream()).copyTo(raw)
+        Files.write(root.resolve("house.nbt"), raw.toByteArray())
+        assertEquals(all.lines, files.read(root.resolve("house.nbt"), 1, 200, null, null, 0, 2_000, 100_000).lines)
+    }
+
+    @Test
+    fun `a dat file that isn't NBT reads as text or answers binary_file`() {
+        root.resolve("notes.dat").writeText("plain text")
+        val text = files.read(root.resolve("notes.dat"), 1, 10, null, null, 0, 2_000, 100_000)
+        assertNull(text.format)
+        assertEquals("plain text", text.lines.single().second)
+        Files.write(root.resolve("broken.dat"), byteArrayOf(0x0a, 0, 0, 0x63, 0, 0))
+        val broken = assertFailsWith<ApiException> { files.read(root.resolve("broken.dat"), 1, 10, null, null, 0, 2_000, 100_000) }
+        assertEquals("binary_file", broken.code)
+        // A length past the limit stops before it allocates anything.
+        Files.write(root.resolve("huge.nbt"), byteArrayOf(0x0a, 0, 0, 0x07, 0, 1, 0x61, 0x7f, -1, -1, -1))
+        val huge = assertFailsWith<ApiException> { files.read(root.resolve("huge.nbt"), 1, 10, null, null, 0, 2_000, 100_000) }
+        assertEquals(413, huge.status.value)
+        assertFailsWith<Snbt.TooLarge> { Snbt.read(root.resolve("house.nbt").also { Files.write(it, Nbt.gzip(player)) }, maxBytes = 20) }
+    }
+
+    @Test
+    fun `a world's player folders are told apart from a plugin's`() {
+        val world = root.resolve("world").createDirectories()
+        Files.write(world.resolve("level.dat"), Nbt.gzip(linkedMapOf("Data" to linkedMapOf<String, Any>())))
+        for (path in listOf("world/playerdata", "world/playerdata/u.dat", "world/advancements/u.json", "world/stats/u.json", "world/players/data/u.dat", "world/PlayerData/u.dat")) {
+            assertTrue(files.playerData(root.resolve(path)), path)
+        }
+        for (path in listOf("world", "world/level.dat", "world/region/r.0.0.mca", "plugins/Some/stats/u.json", "stats/u.json", "other/playerdata/u.dat")) {
+            assertFalse(files.playerData(root.resolve(path)), path)
+        }
+    }
 
     @Test
     fun `a singleplayer game shares only its world's save, config, and logs`() {
