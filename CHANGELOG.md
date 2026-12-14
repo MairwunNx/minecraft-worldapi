@@ -16,6 +16,7 @@
 - 📦 **Download files and folders.** `GET /files/download` sends one file byte for byte, with its SHA-256 in `X-SHA256`, or a folder or several paths as a zip that Windows, macOS, and Linux open without extra programs. The zip keeps paths and modification times, takes only what you may read, and `name` picks files by a glob. Over `limits.maxDownloadBytes` (2 GiB), it answers `too_large` with the size before sending anything. Save the world with `POST /server/save` before you download it.
 - 📂 **Writes make their folders.** `/files/write` takes `"createFolders": true` to make the folders on the way to a new file, instead of answering `folder_not_found`.
 - 🔐 **`host:execute`.** A new permission for code on the host: writing, moving, copying, or deleting a jar, a class, or a `.sh`, `.bat`, `.cmd`, `.ps1`, `.exe`, `.so`, `.dll`, or `.dylib` file needs it on top of `files:write`. Only `owner` has it. A `config.yml` whose `owner` group lists what an earlier release shipped gets it on its own, while a changed `owner` needs `"host:execute"` added by hand.
+- ⬆️ **Updated libraries.** WorldAPI builds on Paper 26.3 build 277 and Fabric API 0.169.4, with tomlj 2.2.0 to check TOML configs, the SQLite driver 3.55.0.0 in the mods, and the admin panel's newest packages.
 
 ## 4.7.3
 
