@@ -538,9 +538,13 @@ class FilesTest {
         assertEquals(409 to "in_use", inUse { files.delete(root.resolve("saves"), true, nested, 10, 1024, keepAll) })
         assertEquals(409 to "in_use", inUse { files.delete(root.resolve("world/session.lock"), false, worlds, 10, 1024, keepAll) })
         assertEquals(409 to "in_use", inUse { files.move(root.resolve("world"), root.resolve("world-old"), false, worlds, 10, 1024, keepAll) })
-        for (name in listOf("plugins", "mods", "config", "libraries", "PLUGINS")) {
+        for (name in listOf("plugins", "mods", "config", "libraries")) {
             assertEquals(409 to "in_use", inUse { files.delete(root.resolve(name), true, worlds, 10, 1024, keepAll) }, name)
         }
+        // On a file system that ignores case (Windows, macOS), PLUGINS is plugins/ itself. On Linux it's another
+        // folder, so it's made here: the guard ignores case either way.
+        root.resolve("PLUGINS").createDirectories()
+        assertEquals(409 to "in_use", inUse { files.delete(root.resolve("PLUGINS"), true, worlds, 10, 1024, keepAll) })
         root.resolve("lock.txt").writeText("x")
         assertEquals(409 to "in_use", inUse { files.move(root.resolve("lock.txt"), root.resolve("world/session.lock"), true, worlds, 10, 1024, keepAll) })
         assertTrue(Files.exists(root.resolve("world/session.lock")))
