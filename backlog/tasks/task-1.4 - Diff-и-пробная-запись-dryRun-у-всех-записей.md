@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T16:41:33Z'
-updated_date: '2026-12-14T17:28:14Z'
+updated_date: '2026-12-14T17:32:12Z'
 labels:
   - files
 milestone: m-0
@@ -56,6 +56,8 @@ Diff — своя реализация в core/files/TextDiff.kt: общий п�
 dryRun: FileWrite/FileEdit/FileSet.dryRun; ServerFiles.check проверяет expectedSha256 и папку без записи, write пользуется ею. Списки (ops.json и т. п.) при dryRun показывают diff присланного текста и не применяются, server:console по-прежнему нужен.
 Аудит: ApiCall.audited = false только у успешной пробы. Отказанная проба (403, 400, 409) остаётся в журнале с detail «dry run…» — попытки без прав видны владельцу.
 Проверено: TextDiffTest (10, включая случайные правки против LCS и применение патча), FileRoutesTest, ./gradlew build с игровыми тестами, paper_smoke, fabric_smoke, neoforge_smoke; на локальном Paper 26.3 через curl: set/edit/write с dryRun, 409 на устаревший sha, файл и бэкапы не тронуты, ops.json dryRun, настоящая запись и whitelist.json через сервер с diff, журнал аудита. minecraft-mcp: generate и typecheck проходят, сгенерированное не коммитилось. Загрузка текста (TASK-1.10) и синтаксис (TASK-1.5) ещё не сделаны — dryRun подключат они.
+
+Решение владельца 2026-12-14: отказанные пробы (403, 400, 409) остаются в аудите с пометкой «dry run», успешные не пишутся. dryRun и diff в инструментах minecraft-mcp — отдельной задачей в его эпике (там это TASK-1.4 «edit_file: пробная запись, diff…»).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
