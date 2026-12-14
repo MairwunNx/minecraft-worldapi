@@ -31,9 +31,11 @@ import kotlin.io.path.name
  * The server folder as `/files` sees it: which paths a client may read or write, and the reading
  * and writing itself. Paths are relative to [root] with forward slashes. Nothing outside the root
  * is reachable, a symlink pointing out of it included, and WorldAPI's own folder, which holds the
- * tokens and the database, never is; nor are [alsoOwn], where a platform keeps WorldAPI's files in
- * more than one place. With [reach], only those folders, relative to the root, and the folders on the
- * way to them are: a singleplayer game's folder holds other worlds and the launcher's files.
+ * tokens and the database, never is, nor its backups; nor are [alsoOwn], where a platform keeps WorldAPI's
+ * files in more than one place, and what the server's owner lists in config.yml `files.hidden` ([hidden]).
+ * With [reach], only those folders, relative to the root, and the folders on the way to them are:
+ * a singleplayer game's folder holds other worlds and the launcher's files. Everything else reads, binaries
+ * aside, and writes as text; [program]s need `host:execute` on top, which the routes check.
  */
 class ServerFiles(
     root: Path,
@@ -41,11 +43,22 @@ class ServerFiles(
     private val backups: Path,
     private val alsoOwn: List<Path> = emptyList(),
     private val reach: List<String>? = null,
+    private val hidden: () -> List<String> = { emptyList() },
 ) {
     val root: Path = root.toAbsolutePath().normalize()
     private val realRoot: Path = runCatching { this.root.toRealPath() }.getOrDefault(this.root)
 
     enum class Access { READ, WRITE }
+
+    @Volatile private var globs: Pair<List<String>, List<Glob>> = emptyList<String>() to emptyList()
+
+    /** [hidden] compiled, again only when config.yml changes it. */
+    private fun hiddenGlobs(): List<Glob> {
+        val patterns = hidden()
+        val cached = globs
+        if (cached.first == patterns) return cached.second
+        return Glob.all(patterns).also { globs = patterns to it }
+    }
 
     /** Resolves a client's path and checks it may be touched at all. Throws 400 or 403. */
     fun resolve(path: String, access: Access): Path {
@@ -64,16 +77,15 @@ class ServerFiles(
 
     fun relative(path: Path): String = root.relativize(path.toAbsolutePath().normalize()).toString().replace('\\', '/')
 
-    /** Whether a path is off limits whatever the access: WorldAPI's folder, hidden files, keys and secrets. */
+    /** Whether a path is off limits whatever the access: WorldAPI's folders, the backups, and `files.hidden`. */
     fun denied(path: Path): Boolean {
         val normal = path.toAbsolutePath().normalize()
         if (normal.startsWith(ownFolder.toAbsolutePath().normalize()) || normal.startsWith(backups.toAbsolutePath().normalize())) return true
         if (alsoOwn.any { normal.startsWith(it.toAbsolutePath().normalize()) }) return true
         val parts = root.relativize(normal).map { it.toString() }
         if (reach != null && normal != root && !reached(parts)) return true
-        if (parts.any { it.startsWith(".") && it != "." }) return true
-        val name = normal.name.lowercase()
-        return name in SECRET_NAMES || SECRET_EXTENSIONS.any { name.endsWith(it) }
+        val relative = parts.joinToString("/")
+        return relative.isNotEmpty() && hiddenGlobs().any { it.matches(relative) }
     }
 
     /** Whether a path lies inside one of [reach], or on the way to one. */
@@ -82,25 +94,25 @@ class ServerFiles(
         parts.size >= wanted.size && parts.take(wanted.size) == wanted || parts.size < wanted.size && wanted.take(parts.size) == parts
     }
 
-    /** Whether a file's kind may be read, or written; folders are always listable unless [denied]. */
-    fun allows(path: Path, access: Access): Boolean {
-        if (denied(path)) return false
-        val name = path.name.lowercase()
-        val relative = relative(path)
-        return when (access) {
-            Access.READ -> name.endsWith(".log.gz") || name.substringAfterLast('.', "") in READABLE
-            Access.WRITE -> readOnlyReason(path) == null
-        }
+    /** Whether a file may be read, or written; folders are always listable unless [denied]. Permissions aside. */
+    fun allows(path: Path, access: Access): Boolean = when (access) {
+        Access.READ -> !denied(path)
+        Access.WRITE -> readOnlyReason(path) == null
     }
+
+    /** Whether a file runs as code on the host: writing, moving, or deleting one needs `host:execute`. */
+    fun program(path: Path): Boolean = path.name.substringAfterLast('.', "").lowercase() in PROGRAMS
+
+    /** Whether a file looks like a config, for `/server/configs`. */
+    fun config(path: Path): Boolean = path.name.substringAfterLast('.', "").lowercase() in CONFIGS
 
     /** Why a file can't be written, or null when it can; folders and denied paths aside. */
     fun readOnlyReason(path: Path): String? {
         val relative = relative(path)
         return when {
             denied(path) -> "WorldAPI doesn't share it"
-            relative == "logs" || relative.startsWith("logs/") -> "Logs are read-only"
-            relative in SERVER_OWNED -> "The server keeps it up to date by itself"
-            path.name.substringAfterLast('.', "").lowercase() !in WRITABLE -> "Only config and text files can be written"
+            relative.lowercase().let { it == "logs" || it.startsWith("logs/") } -> "Logs are read-only"
+            relative.lowercase() in SERVER_OWNED -> "The server keeps it up to date by itself"
             else -> null
         }
     }
@@ -108,7 +120,7 @@ class ServerFiles(
     fun requireFile(path: Path, access: Access): Path {
         if (!allows(path, access)) {
             val what = if (access == Access.READ) "read" else "written"
-            val why = if (access == Access.WRITE) ": " + (readOnlyReason(path) ?: "").replaceFirstChar { it.lowercase() } else "; config, text, and log files only"
+            val why = if (access == Access.WRITE) ": " + (readOnlyReason(path) ?: "").replaceFirstChar { it.lowercase() } else ""
             forbidden("${relative(path)} can't be $what$why")
         }
         if (access == Access.READ && !path.isRegularFile()) notFound("file_not_found", "No file ${relative(path)}")
@@ -130,7 +142,8 @@ class ServerFiles(
      * A grep that runs past [grepNanos] stops with 400 `grep_timeout`.
      */
     fun read(path: Path, offset: Int, limit: Int, tail: Int?, grep: Regex?, context: Int, maxLineChars: Int, maxBytes: Int, grepNanos: Long = GREP_NANOS): Read {
-        val gzip = path.name.lowercase().endsWith(".gz")
+        // Rotated logs read as their text; any other gzip is a binary like the rest.
+        val gzip = path.name.lowercase().endsWith(".log.gz")
         if (!gzip) checkText(path)
         val digest = if (gzip) null else MessageDigest.getInstance("SHA-256")
         val out = ArrayList<Pair<Int, String>>()
@@ -203,10 +216,12 @@ class ServerFiles(
         return BufferedReader(java.io.InputStreamReader(input, decoder), 64 * 1024)
     }
 
-    /** A NUL byte in the first 8 KiB means binary; WorldAPI shares text only. */
+    /** Whether a file holds a NUL byte in its first 8 KiB, which text never does. */
+    fun binary(path: Path): Boolean = Files.newInputStream(path).use { it.readNBytes(8192) }.any { it == 0.toByte() }
+
+    /** Lines are for text; a binary file is refused with its size and where to get it whole. */
     private fun checkText(path: Path) {
-        val head = Files.newInputStream(path).use { it.readNBytes(8192) }
-        if (head.any { it == 0.toByte() }) badRequest("${relative(path)} is binary", "binary_file")
+        if (binary(path)) badRequest("${relative(path)} is binary (${path.fileSize()} bytes), so it doesn't read as lines; download it with GET /files/download", "binary_file")
     }
 
     fun text(path: Path): String {
@@ -299,14 +314,14 @@ class ServerFiles(
     }
 
     companion object {
-        private val READABLE = setOf("yml", "yaml", "json", "json5", "properties", "toml", "conf", "cfg", "ini", "txt", "log", "lang", "mcmeta", "md", "csv", "sk")
-        private val WRITABLE = READABLE - setOf("log")
+        /** What `/server/configs` lists. */
+        private val CONFIGS = setOf("yml", "yaml", "json", "json5", "properties", "toml", "conf", "cfg", "ini", "txt", "lang", "mcmeta", "md", "csv", "sk")
+
+        /** Files that run as code: plugins and mods, classes, scripts, and native libraries. */
+        val PROGRAMS = setOf("jar", "class", "sh", "bat", "cmd", "ps1", "exe", "so", "dll", "dylib")
 
         /** Files the server writes by itself; ops, the whitelist, and bans instead go through [ServerLists]. */
         private val SERVER_OWNED = setOf("usercache.json", "version_history.json")
-
-        private val SECRET_NAMES = setOf("tokens.yml", "credentials.json", "secrets.yml", "secrets.yaml")
-        private val SECRET_EXTENSIONS = listOf(".key", ".pem", ".p12", ".jks", ".keystore", ".env", ".db", ".sqlite", ".mv.db", ".jar")
 
         /** How long one grep may search a file. */
         private const val GREP_NANOS = 5_000_000_000L

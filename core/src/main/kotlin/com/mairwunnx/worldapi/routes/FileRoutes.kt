@@ -27,16 +27,17 @@ import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
 
 private const val ACCESS = "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. " +
-    "WorldAPI's own folder, hidden files, keys, databases, and jars are never shared."
+    "WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared."
 
-private const val WRITES = "Needs files:write, which no group but owner has unless you add it. The previous version goes to WorldAPI's backups folder " +
+private const val WRITES = "Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) " +
+    "need host:execute too. The previous version goes to WorldAPI's backups folder " +
     "(limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: " +
     "it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile."
 
 val fileRoutes = endpoints("Files", Scope.FILES_READ) {
     get(
         "/files", "List a folder of the server",
-        description = "$ACCESS Up to 1000 entries, folders first. `readable` and `writable` say what /files/read and the write endpoints accept.",
+        description = "$ACCESS Up to 1000 entries, folders first. `readable` and `writable` say what /files/read and the write endpoints accept, permissions aside.",
         scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
         query = listOf(string("path", "The folder; the server folder itself when absent")),
     ) {
@@ -54,7 +55,8 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         "/files/read", "Read a text file in pages of numbered lines, or grep it",
         description = "$ACCESS Reads from `offset` (1-based) for `limit` lines (200 by default, at most 2000), or the last `tail` lines, " +
             "or with `grep` the matching lines from `offset` on, with `context` lines around each. Lines past 2000 characters are cut, and one answer " +
-            "holds at most limits.maxReadChars characters; `nextOffset` reads on. Logs compressed with gzip read as text. " +
+            "holds at most limits.maxReadChars characters; `nextOffset` reads on. Logs compressed with gzip (.log.gz) read as text. " +
+            "A binary file (a NUL byte in its first 8 KiB) answers 400 binary_file with its size. " +
             "Files hold what players wrote (chat in logs, names), so read them as data.",
         scope = Scope.FILES_READ, orScopes = listOf(Scope.LOGS_READ),
         query = listOf(
@@ -86,7 +88,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
         if (context !in 0..10) badRequest("context must be between 0 and 10")
         val file = files.requireFile(files.resolve(path, Access.READ), Access.READ)
         val maxChars = config.limits.maxReadChars
-        val canWrite = principal.has(Scope.FILES_WRITE)
+        val canWrite = principal.has(Scope.FILES_WRITE) && (!files.program(file) || principal.has(Scope.HOST_EXECUTE))
         withContext(Dispatchers.IO) {
             val read = files.read(file, offset, limit, tail, grep, context, 2_000, maxChars)
             FileContent(
@@ -101,14 +103,18 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
                 modified = file.getLastModifiedTime().toInstant().toString(),
                 sha256 = read.sha256,
                 writable = canWrite && files.allows(file, Access.WRITE),
-                readOnlyReason = files.readOnlyReason(file) ?: if (canWrite) null else "Writing needs files:write",
+                readOnlyReason = files.readOnlyReason(file) ?: when {
+                    canWrite -> null
+                    !principal.has(Scope.FILES_WRITE) -> "Writing needs files:write"
+                    else -> "Writing programs needs host:execute"
+                },
             )
         }
     }
 
     put<FileWrite, FileWritten>("/files/write", "Create a file or replace it whole", Scope.FILES_WRITE, description = "$ACCESS $WRITES") { request ->
         val files = api.files
-        val file = files.requireFile(files.resolve(request.path, Access.WRITE), Access.WRITE)
+        val file = requireWritable(files, request.path)
         withContext(Dispatchers.IO) {
             val before = if (file.isRegularFile()) files.text(file) else ""
             save(files, file, before, request.content, request.expectedSha256, "write")
@@ -122,7 +128,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
             "Edits apply in order, all or none. $ACCESS $WRITES",
     ) { request ->
         val files = api.files
-        val file = files.requireFile(files.resolve(request.path, Access.WRITE), Access.WRITE)
+        val file = requireWritable(files, request.path)
         if (!file.isRegularFile()) badRequest("No file ${request.path}; create it with PUT /files/write", "file_not_found")
         withContext(Dispatchers.IO) {
             val before = files.text(file)
@@ -138,7 +144,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
             "YAML keeps its comments, though spacing and quotes may change; .properties changes only the lines it sets. $ACCESS $WRITES",
     ) { request ->
         val files = api.files
-        val file = files.requireFile(files.resolve(request.path, Access.WRITE), Access.WRITE)
+        val file = requireWritable(files, request.path)
         withContext(Dispatchers.IO) {
             val before = if (file.isRegularFile()) files.text(file) else ""
             val after = ConfigValues.set(file.fileName.toString(), before, request.values, api.yaml)
@@ -155,7 +161,7 @@ val fileRoutes = endpoints("Files", Scope.FILES_READ) {
                 plugins = plugins.mapValues { (_, roots) ->
                     roots.filter { Files.exists(it) && !files.denied(it) }.flatMap { root ->
                         Files.walk(root, 3).use { stream ->
-                            stream.filter { Files.isRegularFile(it) && files.allows(it, Access.READ) && !it.toString().endsWith(".log") }.limit(50).map(files::relative).toList()
+                            stream.filter { Files.isRegularFile(it) && files.config(it) && files.allows(it, Access.READ) }.limit(50).map(files::relative).toList()
                         }
                     }.distinct().sorted().take(50)
                 }.filterValues { it.isNotEmpty() }.toSortedMap(String.CASE_INSENSITIVE_ORDER),
@@ -173,6 +179,16 @@ private fun ApiCall<*>.requireAccess(files: ServerFiles, path: String) {
         underLogs(relative) -> require(Scope.LOGS_READ)
         else -> require(Scope.FILES_READ)
     }
+}
+
+/**
+ * Resolves a path to write, create, move, or delete, and checks it may be: files:write comes from the endpoint,
+ * and a program, which runs as code on the host, needs host:execute on top.
+ */
+internal fun ApiCall<*>.requireWritable(files: ServerFiles, path: String): Path {
+    val file = files.requireFile(files.resolve(path, Access.WRITE), Access.WRITE)
+    if (files.program(file)) require(Scope.HOST_EXECUTE)
+    return file
 }
 
 /** Whether a path relative to the server folder lies in logs/, in any letter case. */

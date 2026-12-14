@@ -335,7 +335,7 @@ class Runtime private constructor(
             val save = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize()
             // In singleplayer the game's folder holds other worlds and the launcher's files: only this world, the configs, and the logs.
             val reach = if (integrated) listOf(root.relativize(save).toString().replace('\\', '/'), "config", "logs") else null
-            val files = ServerFiles(root, folder, folder.resolve("backups"), listOf(data), reach)
+            val files = ServerFiles(root, folder, folder.resolve("backups"), listOf(data), reach) { config.get().files.hidden }
             lateinit var runtime: Runtime
             val api = ModApi(
                 server, loader, main, history, bus, ModStatistics(server, main), Experience(store), tokens, config, vanished,

@@ -105,7 +105,7 @@ class WorldApiPlugin : JavaPlugin() {
         }
         api = PaperApi(server, main, history, bus, Statistics(server, main), Experience(store), scripts, tokens, config, pluginMeta.version, vanished, Extensions(bus, main, logger), Tamed(store), com.mairwunnx.worldapi.admin.AdminAccounts(store),
             com.mairwunnx.worldapi.admin.Icons(dataFolder.toPath().resolve("cache"), { server.minecraftVersion }, logger),
-            com.mairwunnx.worldapi.files.ServerFiles(java.nio.file.Path.of(""), dataFolder.toPath(), dataFolder.toPath().resolve("backups")),
+            com.mairwunnx.worldapi.files.ServerFiles(java.nio.file.Path.of(""), dataFolder.toPath(), dataFolder.toPath().resolve("backups"), hidden = { config.get().files.hidden }),
             webhooks = Webhooks(config::get, pluginMeta.version, logger, WebhookStore(store).apply { load() }))
         warnLegacy(loaded)
         stopConsole = try {

@@ -69,16 +69,63 @@ class FilesTest {
     }
 
     @Test
-    fun `WorldAPI's folder, hidden files, and secrets are never shared`() {
+    fun `WorldAPI's folder and backups are never shared, other plugins' secrets are`() {
         own.resolve("config.yml").writeText("tokens: []")
         assertEquals(403, status { files.resolve("plugins/WorldAPI/config.yml", Access.READ) })
         assertEquals(403, status { files.resolve("plugins/WorldAPI", Access.READ) })
-        assertEquals(403, status { files.resolve(".env", Access.READ) })
-        assertEquals(403, status { files.resolve("plugins/Plan/.secret/x.yml", Access.READ) })
-        assertEquals(403, status { files.resolve("plugins/Some/tokens.yml", Access.READ) })
-        assertEquals(403, status { files.resolve("plugins/Some/data.db", Access.READ) })
+        assertEquals(403, status { files.resolve("plugins/WorldAPI/backups/bukkit.yml", Access.WRITE) })
+        assertEquals(403, status { files.resolve("plugins/WorldAPI/backups/bukkit.yml/x.yml", Access.READ) })
+        for (path in listOf(".env", "plugins/Plan/.secret/x.yml", "plugins/Some/tokens.yml", "plugins/Some/data.db", "server.key", "plugins/X.jar")) {
+            assertEquals(root.resolve(path), files.resolve(path, Access.READ), path)
+            assertTrue(files.allows(root.resolve(path), Access.READ), path)
+        }
         val (entries, _) = files.list(root.resolve("plugins"), 100)
         assertTrue(entries.none { it.name == "WorldAPI" })
+    }
+
+    @Test
+    fun `files hidden in config are off limits like WorldAPI's folder`() {
+        var patterns = listOf("*.db", "secrets", "plugins/LuckPerms/**", "world/playerdata/*.dat")
+        val hiding = ServerFiles(root, own, own.resolve("backups")) { patterns }
+        for (path in listOf("plugins/Some/data.DB", "secrets", "plugins/Some/secrets/a.yml", "plugins/LuckPerms", "plugins/luckperms/config.yml", "world/playerdata/abc.dat")) {
+            assertEquals(403, status { hiding.resolve(path, Access.READ) }, path)
+            assertEquals(403, status { hiding.resolve(path, Access.WRITE) }, path)
+        }
+        for (path in listOf("plugins/Some/data.yml", "plugins/LuckPermsAddon/config.yml", "world/playerdata/abc.dat_old", "world/level.dat")) {
+            assertEquals(root.resolve(path), hiding.resolve(path, Access.READ), path)
+        }
+        root.resolve("plugins/LuckPerms").createDirectories()
+        root.resolve("plugins/Shown").createDirectories()
+        assertEquals(listOf("Shown"), hiding.list(root.resolve("plugins"), 100).first.map { it.name })
+        // config.yml reloads: the new list counts at once.
+        patterns = emptyList()
+        assertEquals(listOf("LuckPerms", "Shown"), hiding.list(root.resolve("plugins"), 100).first.map { it.name })
+    }
+
+    @Test
+    fun `globs match names anywhere or paths from the root`() {
+        val name = com.mairwunnx.worldapi.files.Glob("*.db")
+        assertTrue(name.matches("a.db"))
+        assertTrue(name.matches("plugins/x/a.DB"))
+        assertFalse(name.matches("plugins/x/a.dbx"))
+        val anchored = com.mairwunnx.worldapi.files.Glob("plugins/*/secrets")
+        assertTrue(anchored.matches("plugins/X/secrets/key.yml"))
+        assertFalse(anchored.matches("plugins/X/Y/secrets"))
+        val deep = com.mairwunnx.worldapi.files.Glob("**/cache")
+        assertTrue(deep.matches("cache"))
+        assertTrue(deep.matches("plugins/X/cache/a.bin"))
+        val single = com.mairwunnx.worldapi.files.Glob("?.txt")
+        assertTrue(single.matches("a.txt"))
+        assertFalse(single.matches("ab.txt"))
+        assertTrue(com.mairwunnx.worldapi.files.Glob("a+b(c).yml").matches("a+b(c).yml"))
+    }
+
+    @Test
+    fun `programs are told apart by their extension in any case`() {
+        for (name in listOf("a.jar", "A.JAR", "B.class", "run.sh", "x.bat", "x.cmd", "x.ps1", "x.exe", "lib.so", "lib.dll", "lib.dylib")) assertTrue(files.program(root.resolve(name)), name)
+        for (name in listOf("a.yml", "jar", "a.jar.txt", "x.json", "x")) assertFalse(files.program(root.resolve(name)), name)
+        // Writing one is a question of permissions, not of the file.
+        assertTrue(files.allows(root.resolve("plugins/New.jar"), Access.WRITE))
     }
 
     @Test
@@ -94,8 +141,11 @@ class FilesTest {
         assertTrue(files.allows(root.resolve("ops.json"), Access.WRITE))
         assertEquals("Logs are read-only", files.readOnlyReason(root.resolve("logs/latest.log")))
         assertTrue(files.allows(root.resolve("bukkit.yml"), Access.WRITE))
-        assertFalse(files.allows(root.resolve("paper.jar"), Access.READ))
-        assertFalse(files.allows(root.resolve("world/region/r.0.0.mca"), Access.READ))
+        assertTrue(files.allows(root.resolve("paper.jar"), Access.READ))
+        assertTrue(files.allows(root.resolve("world/region/r.0.0.mca"), Access.READ))
+        assertTrue(files.allows(root.resolve("notes.anything"), Access.WRITE))
+        // Any letter case: a server's disk may not tell LOGS from logs.
+        assertEquals("Logs are read-only", files.readOnlyReason(root.resolve("LOGS/new.txt")))
         assertEquals(403, status { files.requireFile(root.resolve("usercache.json"), Access.WRITE) })
     }
 
@@ -150,7 +200,14 @@ class FilesTest {
         assertEquals(listOf(1 to "first", 2 to "second"), read.lines)
         assertNull(read.sha256)
         val binary = root.resolve("blob.txt").apply { Files.write(this, byteArrayOf(1, 0, 2)) }
-        assertEquals(400, status { files.read(binary, 1, 10, null, null, 0, 2000, 10_000) })
+        val error = assertFailsWith<ApiException> { files.read(binary, 1, 10, null, null, 0, 2000, 10_000) }
+        assertEquals("binary_file", error.code)
+        assertContains(error.message, "3 bytes")
+        assertContains(error.message, "/files/download")
+        // Only rotated logs unpack: another gzip is a binary like the rest.
+        val archive = root.resolve("backup.tar.gz")
+        GZIPOutputStream(Files.newOutputStream(archive)).use { it.write("text".toByteArray()) }
+        assertEquals("binary_file", assertFailsWith<ApiException> { files.read(archive, 1, 10, null, null, 0, 2000, 10_000) }.code)
     }
 
     @Test

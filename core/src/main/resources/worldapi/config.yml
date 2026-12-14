@@ -39,11 +39,13 @@ auth:
   #   server:console    console commands and making operators; it reaches as far as owner
   #   commands:read     the server's commands: names, plugins, descriptions, usage
   #   server:control    save, restart, stop, world seeds
-  #   files:read        server and plugin configs
-  #   files:write       changing server and plugin configs
+  #   files:read        server files (see files.hidden below)
+  #   files:write       changing server files
   #   tokens:manage     tokens, accounts, and the audit log
   #   webhooks:manage   webhooks: events sent to Discord, Slack, Telegram, and other services
   #   code              Java scripts: arbitrary code on the server
+  #   host:execute      code on the host: shell commands, and writing, moving, or deleting
+  #                     jars and other programs (with files:write)
   # The 2.x scopes still work: read is the viewer group, write:world and write:players are
   # world:write and players:write, and admin is the group below.
   # The first start generated the admin token below. Keep it secret.
@@ -55,12 +57,13 @@ auth:
       # rateLimit: { requestsPerMinute: 6000, burst: 500 }
 
   # Groups name sets of permissions and other groups. Change them or add your own; tokens and
-  # admin panel accounts list them by name. admin has everything but files:write and code.
+  # admin panel accounts list them by name. admin has everything but files:write, code,
+  # and host:execute.
   groups:
     viewer: ["server:read", "players:read", "players:private", "events:read", "chat:read"]
     moderator: [viewer, "logs:read", "commands:read", "players:write", "players:moderate"]
     admin: ["server:read", "players:read", "players:private", "events:read", "chat:read", "logs:read", "system:read", "world:write", "players:write", "players:moderate", "server:console", "commands:read", "server:control", "files:read", "tokens:manage", "webhooks:manage"]
-    owner: ["server:read", "players:read", "players:private", "events:read", "chat:read", "logs:read", "system:read", "world:write", "players:write", "players:moderate", "server:console", "commands:read", "server:control", "files:read", "files:write", "tokens:manage", "webhooks:manage", code]
+    owner: ["server:read", "players:read", "players:private", "events:read", "chat:read", "logs:read", "system:read", "world:write", "players:write", "players:moderate", "server:console", "commands:read", "server:control", "files:read", "files:write", "tokens:manage", "webhooks:manage", code, "host:execute"]
 
   # Clients without a token may read these paths (under basePath). "*" matches one path segment,
   # "**" any number. Anonymous clients can never write, whatever this list says.
@@ -203,6 +206,13 @@ limits:
   maxReadChars: 262144
   # Earlier versions kept per file that /files changed, in plugins/WorldAPI/backups.
   fileBackups: 10
+
+files:
+  # /files and the admin panel's Files page reach every file in the server folder but
+  # WorldAPI's own folder (tokens, accounts, the database) and its backups. Hide more here,
+  # as glob patterns: "*.db" or "secrets" match a name at any depth, "plugins/LuckPerms/**"
+  # from the server folder. A hidden path doesn't list, read, or write.
+  hidden: []
 
 panel:
   # Where people reach WorldAPI from outside, like https://mc.example.com/worldapi (no trailing

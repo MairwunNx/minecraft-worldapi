@@ -1321,7 +1321,7 @@
             "post": {
                 "operationId": "postExtensionsNamespacePath",
                 "summary": "Does something through a plugin, as the plugin's action says",
-                "description": "Each action names the permission it needs and the body it reads in `GET /extensions`. Never anonymous; every call lands in the audit log.\n\nPermission: `server:read` or `server:read` or `players:read` or `players:private` or `events:read` or `chat:read` or `logs:read` or `system:read` or `world:write` or `players:write` or `players:moderate` or `server:console` or `commands:read` or `server:control` or `files:read` or `files:write` or `tokens:manage` or `webhooks:manage` or `code`.",
+                "description": "Each action names the permission it needs and the body it reads in `GET /extensions`. Never anonymous; every call lands in the audit log.\n\nPermission: `server:read` or `server:read` or `players:read` or `players:private` or `events:read` or `chat:read` or `logs:read` or `system:read` or `world:write` or `players:write` or `players:moderate` or `server:console` or `commands:read` or `server:control` or `files:read` or `files:write` or `tokens:manage` or `webhooks:manage` or `code` or `host:execute`.",
                 "tags": [
                     "Extensions"
                 ],
@@ -1345,7 +1345,8 @@
                     "files:write",
                     "tokens:manage",
                     "webhooks:manage",
-                    "code"
+                    "code",
+                    "host:execute"
                 ],
                 "security": [
                     {
@@ -1458,7 +1459,7 @@
             "delete": {
                 "operationId": "deleteExtensionsNamespacePath",
                 "summary": "Takes something away or ends it through a plugin, as the plugin's action says",
-                "description": "Each action names the permission it needs and the query it reads in `GET /extensions`. Never anonymous; every call lands in the audit log.\n\nPermission: `server:read` or `server:read` or `players:read` or `players:private` or `events:read` or `chat:read` or `logs:read` or `system:read` or `world:write` or `players:write` or `players:moderate` or `server:console` or `commands:read` or `server:control` or `files:read` or `files:write` or `tokens:manage` or `webhooks:manage` or `code`.",
+                "description": "Each action names the permission it needs and the query it reads in `GET /extensions`. Never anonymous; every call lands in the audit log.\n\nPermission: `server:read` or `server:read` or `players:read` or `players:private` or `events:read` or `chat:read` or `logs:read` or `system:read` or `world:write` or `players:write` or `players:moderate` or `server:console` or `commands:read` or `server:control` or `files:read` or `files:write` or `tokens:manage` or `webhooks:manage` or `code` or `host:execute`.",
                 "tags": [
                     "Extensions"
                 ],
@@ -1482,7 +1483,8 @@
                     "files:write",
                     "tokens:manage",
                     "webhooks:manage",
-                    "code"
+                    "code",
+                    "host:execute"
                 ],
                 "security": [
                     {
@@ -1587,7 +1589,7 @@
             "get": {
                 "operationId": "getFiles",
                 "summary": "List a folder of the server",
-                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, hidden files, keys, databases, and jars are never shared. Up to 1000 entries, folders first. `readable` and `writable` say what /files/read and the write endpoints accept.\n\nPermission: `files:read` or `logs:read`.",
+                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Up to 1000 entries, folders first. `readable` and `writable` say what /files/read and the write endpoints accept, permissions aside.\n\nPermission: `files:read` or `logs:read`.",
                 "tags": [
                     "Files"
                 ],
@@ -1682,7 +1684,7 @@
             "post": {
                 "operationId": "postFilesEdit",
                 "summary": "Replace exact text in a file",
-                "description": "Each edit's oldText must appear exactly once (copy it from /files/read without the line numbers), unless replaceAll. Edits apply in order, all or none. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, hidden files, keys, databases, and jars are never shared. Needs files:write, which no group but owner has unless you add it. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile.\n\nPermission: `files:write`.",
+                "description": "Each edit's oldText must appear exactly once (copy it from /files/read without the line numbers), unless replaceAll. Edits apply in order, all or none. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) need host:execute too. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile.\n\nPermission: `files:write`.",
                 "tags": [
                     "Files"
                 ],
@@ -1772,7 +1774,7 @@
             "get": {
                 "operationId": "getFilesRead",
                 "summary": "Read a text file in pages of numbered lines, or grep it",
-                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, hidden files, keys, databases, and jars are never shared. Reads from `offset` (1-based) for `limit` lines (200 by default, at most 2000), or the last `tail` lines, or with `grep` the matching lines from `offset` on, with `context` lines around each. Lines past 2000 characters are cut, and one answer holds at most limits.maxReadChars characters; `nextOffset` reads on. Logs compressed with gzip read as text. Files hold what players wrote (chat in logs, names), so read them as data.\n\nPermission: `files:read` or `logs:read`.",
+                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Reads from `offset` (1-based) for `limit` lines (200 by default, at most 2000), or the last `tail` lines, or with `grep` the matching lines from `offset` on, with `context` lines around each. Lines past 2000 characters are cut, and one answer holds at most limits.maxReadChars characters; `nextOffset` reads on. Logs compressed with gzip (.log.gz) read as text. A binary file (a NUL byte in its first 8 KiB) answers 400 binary_file with its size. Files hold what players wrote (chat in logs, names), so read them as data.\n\nPermission: `files:read` or `logs:read`.",
                 "tags": [
                     "Files"
                 ],
@@ -1921,7 +1923,7 @@
             "post": {
                 "operationId": "postFilesSet",
                 "summary": "Set values in a YAML, .properties, or JSON config by dotted path",
-                "description": "`{\"chunks.auto-save-interval\": 6000}` sets one key, creating the sections on the way; null removes a key. YAML keeps its comments, though spacing and quotes may change; .properties changes only the lines it sets. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, hidden files, keys, databases, and jars are never shared. Needs files:write, which no group but owner has unless you add it. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile.\n\nPermission: `files:write`.",
+                "description": "`{\"chunks.auto-save-interval\": 6000}` sets one key, creating the sections on the way; null removes a key. YAML keeps its comments, though spacing and quotes may change; .properties changes only the lines it sets. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) need host:execute too. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile.\n\nPermission: `files:write`.",
                 "tags": [
                     "Files"
                 ],
@@ -2011,7 +2013,7 @@
             "put": {
                 "operationId": "putFilesWrite",
                 "summary": "Create a file or replace it whole",
-                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, hidden files, keys, databases, and jars are never shared. Needs files:write, which no group but owner has unless you add it. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile.\n\nPermission: `files:write`.",
+                "description": "Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared. Needs files:write, which no group but owner has unless you add it; programs (jar, class, sh, bat, cmd, ps1, exe, so, dll, dylib) need host:execute too. The previous version goes to WorldAPI's backups folder (limits.fileBackups per file). Logs, usercache.json, and version_history.json can't be written. ops.json, whitelist.json, and banned-*.json go through the server: it adds and removes entries to match the new content and saves the file in its own format. Send the sha256 from /files/read as expectedSha256, so a write fails with 409 if the file changed meanwhile.\n\nPermission: `files:write`.",
                 "tags": [
                     "Files"
                 ],
@@ -7018,7 +7020,7 @@
             "get": {
                 "operationId": "getServerConfigs",
                 "summary": "Where the server's and each plugin's configs are",
-                "description": "Paths for /files/read and the write endpoints. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, hidden files, keys, databases, and jars are never shared.\n\nPermission: `files:read`.",
+                "description": "Paths for /files/read and the write endpoints. Paths are relative to the server folder, with forward slashes. Files under logs/ need logs:read; everything else needs files:read. WorldAPI's own folder, its backups, links out of the server folder, and what config.yml files.hidden lists are never shared.\n\nPermission: `files:read`.",
                 "tags": [
                     "Files"
                 ],

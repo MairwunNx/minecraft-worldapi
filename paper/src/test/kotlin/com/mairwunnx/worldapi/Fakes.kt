@@ -35,6 +35,10 @@ class TestApi(config: com.mairwunnx.worldapi.config.WorldApiConfig) : AutoClosea
     val history = com.mairwunnx.worldapi.store.History(store)
     val bus = com.mairwunnx.worldapi.events.EventBus(history) { ref.get().events.chat }
     val tokens = com.mairwunnx.worldapi.tokens.TokenStore(java.nio.file.Files.createTempDirectory("worldapi").resolve("tokens.yml"))
+
+    /** The server folder /files sees: a temp folder, never the working directory. */
+    val root: java.nio.file.Path = java.nio.file.Files.createTempDirectory("server")
+    val own: java.nio.file.Path = java.nio.file.Files.createDirectories(root.resolve("plugins/WorldAPI"))
     val api = com.mairwunnx.worldapi.core.PaperApi(
         fakeServer(), com.mairwunnx.worldapi.core.MainThread.Immediate, history, bus,
         com.mairwunnx.worldapi.stats.Statistics(fakeServer(), com.mairwunnx.worldapi.core.MainThread.Immediate),
@@ -43,6 +47,7 @@ class TestApi(config: com.mairwunnx.worldapi.config.WorldApiConfig) : AutoClosea
         tokens, ref, "test",
         tamed = com.mairwunnx.worldapi.stats.Tamed(store),
         accounts = com.mairwunnx.worldapi.admin.AdminAccounts(store),
+        files = com.mairwunnx.worldapi.files.ServerFiles(root, own, own.resolve("backups")) { ref.get().files.hidden },
         webhooks = com.mairwunnx.worldapi.webhooks.Webhooks(ref::get, "test", java.util.logging.Logger.getAnonymousLogger(), com.mairwunnx.worldapi.webhooks.WebhookStore(store).apply { load() }),
     )
 

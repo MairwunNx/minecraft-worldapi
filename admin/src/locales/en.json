@@ -389,7 +389,7 @@
   },
   "files": {
     "title": "Files",
-    "text": "The server’s configs and logs. WorldAPI never shares its own folder, keys, databases, or jars.",
+    "text": "The server’s files and logs. WorldAPI never shares its own folder or its backups.",
     "logsOnly": "Your account reads the logs folder only.",
     "noAccess": "Your account can’t read files.",
     "tree": "Server folder",

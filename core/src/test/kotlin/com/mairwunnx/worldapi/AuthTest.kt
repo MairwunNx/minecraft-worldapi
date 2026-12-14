@@ -112,17 +112,19 @@ class AuthTest {
     }
 
     @Test
-    fun `the default groups keep files write and code to the owner`() {
+    fun `the default groups keep files write, code, and host execute to the owner`() {
         val groups = com.mairwunnx.worldapi.api.Groups(Scope.defaultGroups)
         assertFalse(Scope.FILES_WRITE in groups.resolve(listOf("admin")))
         assertFalse(Scope.CODE in groups.resolve(listOf("admin")))
+        assertFalse(Scope.HOST_EXECUTE in groups.resolve(listOf("admin")))
+        assertTrue(Scope.HOST_EXECUTE in groups.resolve(listOf("owner")))
         assertEquals(Scope.entries.toSet(), groups.resolve(listOf("owner")))
         assertTrue(groups.resolve(listOf("viewer")).all { it in groups.resolve(listOf("moderator")) })
     }
 
     @Test
     fun `groups kept as 4_2 shipped them gain webhooks manage, changed ones don't`() {
-        val old = Scope.defaultGroups.mapValues { (_, members) -> members - "webhooks:manage" }
+        val old = Scope.defaultGroups.mapValues { (_, members) -> members - "webhooks:manage" - "host:execute" }
         val config = com.mairwunnx.worldapi.config.WorldApiConfig(auth = com.mairwunnx.worldapi.config.Auth(groups = old + ("custom" to listOf("admin"))))
         assertTrue(Scope.WEBHOOKS_MANAGE in config.auth.resolver.resolve(listOf("admin")))
         assertTrue(Scope.WEBHOOKS_MANAGE in config.auth.resolver.resolve(listOf("owner")))
@@ -130,5 +132,18 @@ class AuthTest {
         assertFalse(Scope.WEBHOOKS_MANAGE in config.auth.resolver.resolve(listOf("moderator")))
         val changed = Scope.upgrade(mapOf("admin" to old.getValue("admin") - "code" - "files:read"))
         assertFalse("webhooks:manage" in changed.getValue("admin"))
+        // 4.2's owner gains both permissions added since, and admin never gains host:execute.
+        assertTrue(Scope.HOST_EXECUTE in config.auth.resolver.resolve(listOf("owner")))
+        assertFalse(Scope.HOST_EXECUTE in config.auth.resolver.resolve(listOf("admin")))
+    }
+
+    @Test
+    fun `owner as 4_7 shipped it gains host execute, a changed owner doesn't`() {
+        val old = Scope.defaultGroups.mapValues { (_, members) -> members - "host:execute" }
+        val upgraded = com.mairwunnx.worldapi.api.Groups(Scope.upgrade(old))
+        assertEquals(Scope.entries.toSet(), upgraded.resolve(listOf("owner")))
+        assertFalse(Scope.HOST_EXECUTE in upgraded.resolve(listOf("admin")))
+        val changed = Scope.upgrade(mapOf("owner" to old.getValue("owner") - "code"))
+        assertFalse("host:execute" in changed.getValue("owner"))
     }
 }

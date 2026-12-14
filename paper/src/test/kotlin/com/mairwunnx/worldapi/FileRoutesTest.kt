@@ -1,0 +1,143 @@
+package com.mairwunnx.worldapi
+
+import com.mairwunnx.worldapi.api.HttpServer
+import com.mairwunnx.worldapi.config.Auth
+import com.mairwunnx.worldapi.config.FileSettings
+import com.mairwunnx.worldapi.config.Token
+import com.mairwunnx.worldapi.config.WorldApiConfig
+import com.mairwunnx.worldapi.routes.fileRoutes
+import com.mairwunnx.worldapi.ws.WebSocketHub
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
+import java.util.logging.Logger
+import kotlin.io.path.createDirectories
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** /files over HTTP: any file reads, programs need host:execute, and files.hidden hides. */
+class FileRoutesTest {
+    private val writer = "writer-token-0123456789"
+    private val owner = "owner-token-0123456789"
+    private val reader = "reader-token-0123456789"
+    private val config = WorldApiConfig(
+        auth = Auth(
+            tokens = listOf(
+                Token("writer", writer, listOf("files:read", "files:write")),
+                Token("owner", owner, listOf("owner")),
+                Token("reader", reader, listOf("files:read")),
+            ),
+        ),
+        files = FileSettings(hidden = listOf("*.secret", "plugins/Private/**")),
+    )
+
+    private fun json(body: String) = Json.parseToJsonElement(body).jsonObject
+    private fun code(body: String) = json(body)["error"]!!.jsonObject["code"]!!.jsonPrimitive.content
+
+    private fun test(block: suspend ApplicationTestBuilder.(TestApi) -> Unit) = TestApi(config).use { fake ->
+        val hub = WebSocketHub(fake.ref::get, { null }) { _, _ -> emptyList() }
+        testApplication {
+            application { HttpServer(fake.api, fileRoutes, hub, Logger.getAnonymousLogger()).configure(this) }
+            block(fake)
+        }
+    }
+
+    private suspend fun ApplicationTestBuilder.write(token: String, path: String, content: String) = client.put("/api/v1/files/write") {
+        bearerAuth(token)
+        contentType(ContentType.Application.Json)
+        setBody(JsonObject(mapOf("path" to kotlinx.serialization.json.JsonPrimitive(path), "content" to kotlinx.serialization.json.JsonPrimitive(content))).toString())
+    }
+
+    @Test
+    fun `programs need host execute on top of files write`() = test { fake ->
+        fake.root.resolve("plugins").createDirectories()
+        for (path in listOf("plugins/New.jar", "start.sh", "run.BAT", "lib.so")) {
+            val refused = write(writer, path, "x")
+            assertEquals(HttpStatusCode.Forbidden, refused.status, path)
+            assertEquals("missing_scope", code(refused.bodyAsText()), path)
+            assertContains(refused.bodyAsText(), "host:execute")
+            assertFalse(Files.exists(fake.root.resolve(path)), path)
+            assertEquals(HttpStatusCode.OK, write(owner, path, "x").status, path)
+        }
+        // Any other text goes with files:write alone, whatever its extension.
+        assertEquals(HttpStatusCode.OK, write(writer, "notes.anything", "hello").status)
+        assertEquals(HttpStatusCode.OK, write(writer, ".env", "KEY=1").status)
+        assertEquals("hello", fake.root.resolve("notes.anything").readText())
+    }
+
+    @Test
+    fun `a text file of any kind reads, a binary one says how to get it`() = test { fake ->
+        fake.root.resolve(".env").writeText("KEY=1")
+        fake.root.resolve("plugins/Some").createDirectories().resolve("data.db").writeText("not really a database")
+        val env = client.get("/api/v1/files/read") { bearerAuth(reader); parameter("path", ".env") }
+        assertEquals(HttpStatusCode.OK, env.status)
+        assertContains(json(env.bodyAsText())["content"]!!.jsonPrimitive.content, "KEY=1")
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/files/read") { bearerAuth(reader); parameter("path", "plugins/Some/data.db") }.status)
+        Files.write(fake.root.resolve("server.jar"), byteArrayOf(0x50, 0x4b, 3, 4, 0, 0, 1, 2))
+        val binary = client.get("/api/v1/files/read") { bearerAuth(reader); parameter("path", "server.jar") }
+        assertEquals(HttpStatusCode.BadRequest, binary.status)
+        assertEquals("binary_file", code(binary.bodyAsText()))
+        assertContains(binary.bodyAsText(), "8 bytes")
+        assertContains(binary.bodyAsText(), "/files/download")
+    }
+
+    @Test
+    fun `a reader without host execute sees programs as read only`() = test { fake ->
+        fake.root.resolve("start.sh").writeText("#!/bin/sh\necho hi\n")
+        val read = json(client.get("/api/v1/files/read") { bearerAuth(writer); parameter("path", "start.sh") }.bodyAsText())
+        assertEquals("false", read["writable"]!!.jsonPrimitive.content)
+        assertEquals("Writing programs needs host:execute", read["readOnlyReason"]!!.jsonPrimitive.content)
+        val mine = json(client.get("/api/v1/files/read") { bearerAuth(owner); parameter("path", "start.sh") }.bodyAsText())
+        assertEquals("true", mine["writable"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `hidden paths, WorldAPI's folder, and backups stay closed`() = test { fake ->
+        fake.root.resolve("plugins/Private").createDirectories().resolve("config.yml").writeText("a: 1")
+        fake.root.resolve("plugins/Public").createDirectories().resolve("key.secret").writeText("x")
+        fake.own.resolve("config.yml").writeText("tokens: []")
+        fake.own.resolve("backups").createDirectories()
+        for (path in listOf("plugins/Private/config.yml", "plugins/Private", "plugins/Public/key.secret", "plugins/WorldAPI/config.yml", "plugins/WorldAPI/backups")) {
+            val read = client.get("/api/v1/files/read") { bearerAuth(owner); parameter("path", path) }
+            assertEquals(HttpStatusCode.Forbidden, read.status, path)
+        }
+        assertEquals(HttpStatusCode.Forbidden, write(owner, "plugins/Private/new.yml", "a: 1").status)
+        assertEquals(HttpStatusCode.Forbidden, write(owner, "plugins/Public/new.secret", "x").status)
+        val names = json(client.get("/api/v1/files") { bearerAuth(owner); parameter("path", "plugins") }.bodyAsText())["entries"]!!.jsonArray
+            .map { it.jsonObject["name"]!!.jsonPrimitive.content }
+        assertEquals(listOf("Public"), names)
+        val inside = json(client.get("/api/v1/files") { bearerAuth(owner); parameter("path", "plugins/Public") }.bodyAsText())["entries"]!!.jsonArray
+        assertTrue(inside.isEmpty())
+    }
+
+    @Test
+    fun `logs need logs read, and nobody writes them`() = test { fake ->
+        fake.root.resolve("logs").createDirectories().resolve("latest.log").writeText("hello")
+        val read = client.get("/api/v1/files/read") { bearerAuth(reader); parameter("path", "logs/latest.log") }
+        assertEquals(HttpStatusCode.Forbidden, read.status)
+        assertEquals("missing_scope", code(read.bodyAsText()))
+        assertEquals(HttpStatusCode.OK, client.get("/api/v1/files/read") { bearerAuth(owner); parameter("path", "logs/latest.log") }.status)
+        assertEquals(HttpStatusCode.Forbidden, write(owner, "logs/latest.log", "bye").status)
+        assertEquals(HttpStatusCode.Forbidden, write(owner, "logs/new.txt", "bye").status)
+        assertEquals("hello", fake.root.resolve("logs/latest.log").readText())
+    }
+}

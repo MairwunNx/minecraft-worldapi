@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.8.0
+
+- 📁 **Every server file.** `/files` and the panel read any text file in the server folder: plugin data, scripts, `.env`, the worlds' text files. A binary file, such as a jar or `level.dat`, answers `binary_file` with its size instead of lines. Writing takes text in a file of any name. WorldAPI's own folder, its backups, and links out of the server folder stay closed, and `logs/` stays read-only.
+- 🙈 **Hide what you want.** `files.hidden` in `config.yml` takes glob patterns, like `"*.db"` or `"plugins/LuckPerms/**"`, for files nobody may list, read, or write. `files:read` now reaches other plugins' passwords and API keys, so hide those, or give `files:read` only to people you trust with them.
+- 🔐 **`host:execute`.** A new permission for code on the host: writing a jar, a class, or a `.sh`, `.bat`, `.cmd`, `.ps1`, `.exe`, `.so`, `.dll`, or `.dylib` file needs it on top of `files:write`. Only `owner` has it. A `config.yml` whose `owner` group lists what an earlier release shipped gets it on its own, while a changed `owner` needs `"host:execute"` added by hand.
+
 ## 4.7.3
 
 A security round: revoking a token or ending a panel session now stops its live stream too, vanished players stay hidden everywhere, and a few paths around files, the panel, and Java scripts close.

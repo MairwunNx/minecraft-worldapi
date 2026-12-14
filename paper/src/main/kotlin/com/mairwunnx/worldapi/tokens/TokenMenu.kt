@@ -87,7 +87,7 @@ class TokenMenu(
     private fun groupItem(session: Session, group: String, on: Boolean): ItemStack {
         val scopes = session.resolver.resolve(listOf(group))
         val material = when {
-            Scope.CODE in scopes || Scope.FILES_WRITE in scopes -> Material.COMMAND_BLOCK
+            Scope.CODE in scopes || Scope.HOST_EXECUTE in scopes || Scope.FILES_WRITE in scopes -> Material.COMMAND_BLOCK
             Scope.SERVER_CONSOLE in scopes -> Material.NETHER_STAR
             Scope.PLAYERS_MODERATE in scopes -> Material.IRON_SWORD
             scopes.any { it.id.endsWith(":write") } -> Material.GRASS_BLOCK
@@ -97,7 +97,8 @@ class TokenMenu(
         val description = scopes.sortedBy { it.ordinal }.map { it.id }.chunked(3).map { it.joinToString() }
         val warning = when {
             Scope.CODE in scopes -> listOf("Runs Java on the server.", "Only for people you'd give SSH.")
-            Scope.FILES_WRITE in scopes -> listOf("Changes server and plugin configs.")
+            Scope.HOST_EXECUTE in scopes -> listOf("Runs programs on the host.", "Only for people you'd give SSH.")
+            Scope.FILES_WRITE in scopes -> listOf("Changes server files.")
             else -> emptyList()
         }
         val lore = description.map(::gray) + warning.map { Component.text(it, NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false) } + Component.empty() +

@@ -39,7 +39,7 @@ A copied world carries its history and issued tokens, which is what copying mean
 
 - On the mods a world's `name` is its dimension: `overworld`, `the_nether`, `the_end`, and a mod's own as `namespace:path`. `key` stays the full id on every platform, as it is now.
 - Every platform finds a world by `name`, by `key`, and by the other platform's names: `world`, `world_nether`, `world_the_end` on the mods, `overworld` and its kin on Paper. A client that only knows one naming keeps working.
-- `/files` on a dedicated mod server follows the same rules as on Paper, with `config/` in place of `plugins/` and `mods/` jars refused. In singleplayer it reaches the save folder and `config/`, never `options.txt`, the launcher's files, or other saves.
+- `/files` on a dedicated mod server follows the same rules as on Paper, with `config/` in place of `plugins/`; writing `mods/` jars, like any program, needs `host:execute`. In singleplayer it reaches the save folder and `config/`, never `options.txt`, the launcher's files, or other saves.
 
 ## Singleplayer and LAN
 

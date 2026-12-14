@@ -20,6 +20,7 @@ data class WorldApiConfig(
     val webhooks: WebhookSettings = WebhookSettings(),
     val extensions: Extensions = Extensions(),
     val limits: Limits = Limits(),
+    val files: FileSettings = FileSettings(),
     val scripts: Scripts = Scripts(),
     val panel: PanelSettings = PanelSettings(),
     val database: DatabaseSettings = DatabaseSettings(),
@@ -301,6 +302,16 @@ data class Limits(
     val maxReadChars: Int = 262_144,
     /** Earlier versions kept per file that /files changed, in WorldAPI's backups folder. */
     val fileBackups: Int = 10,
+)
+
+/** `/files` and the panel's file pages. */
+@Serializable
+data class FileSettings(
+    /**
+     * Glob patterns, relative to the server folder, that `/files` never shows, reads, or writes, like WorldAPI's own folder.
+     * `*.db` or `secrets` match a name at any depth, `plugins/LuckPerms` from the server folder.
+     */
+    val hidden: List<String> = emptyList(),
 )
 
 @Serializable

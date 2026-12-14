@@ -23,13 +23,16 @@ enum class Scope(val id: String, val description: String) {
     SERVER_CONSOLE("server:console", "Console commands and making operators; it reaches as far as owner"),
     COMMANDS_READ("commands:read", "The server's commands: names, aliases, plugins, descriptions, and usage"),
     SERVER_CONTROL("server:control", "Saving, restarting, and stopping the server, and world seeds"),
-    FILES_READ("files:read", "Server and plugin configs"),
-    FILES_WRITE("files:write", "Changing server and plugin configs; only the owner group has it unless you add it"),
+    FILES_READ("files:read", "Server files"),
+    FILES_WRITE("files:write", "Changing server files; only the owner group has it unless you add it"),
     TOKENS_MANAGE("tokens:manage", "Tokens, accounts, and the audit log"),
     WEBHOOKS_MANAGE("webhooks:manage", "Webhooks: events sent to Discord, Slack, Telegram, and other services"),
 
     /** Load and run Java code on the server. Only the owner group has it: it reaches past every other limit. */
     CODE("code", "Java scripts: arbitrary code on the server"),
+
+    /** Code on the host outside the game: only the owner group has it, like [CODE]. */
+    HOST_EXECUTE("host:execute", "Code on the host: shell commands, and writing, moving, or deleting jars and other programs"),
     ;
 
     companion object {
@@ -51,7 +54,7 @@ enum class Scope(val id: String, val description: String) {
         val defaultGroups: Map<String, List<String>> = linkedMapOf(
             "viewer" to listOf("server:read", "players:read", "players:private", "events:read", "chat:read"),
             "moderator" to listOf("viewer", "logs:read", "commands:read", "players:write", "players:moderate"),
-            "admin" to (entries - setOf(FILES_WRITE, CODE)).map { it.id },
+            "admin" to (entries - setOf(FILES_WRITE, CODE, HOST_EXECUTE)).map { it.id },
             "owner" to entries.map { it.id },
         )
 
@@ -60,13 +63,20 @@ enum class Scope(val id: String, val description: String) {
          * release shipped. A config.yml spells admin and owner out, so without this a new permission would reach no one
          * who kept the defaults, and a group someone changed stays as they left it.
          */
-        private val added: List<Pair<Scope, Set<String>>> = listOf(WEBHOOKS_MANAGE to setOf("admin", "owner"))
+        private val added: List<Pair<Scope, Set<String>>> = listOf(
+            WEBHOOKS_MANAGE to setOf("admin", "owner"),
+            HOST_EXECUTE to setOf("owner"),
+        )
 
-        /** [groups] as the running version reads them: see [added]. Nothing is written back to config.yml. */
+        /**
+         * [groups] as the running version reads them: see [added]. Oldest first, each compared with what the release before
+         * it shipped, so a group kept since 4.2 gains every permission added since. Nothing is written back to config.yml.
+         */
         fun upgrade(groups: Map<String, List<String>>): Map<String, List<String>> = groups.mapValues { (name, members) ->
             var result = members
-            for ((scope, gaining) in added) {
-                val shipped = defaultGroups[name]?.filter { it != scope.id }
+            added.forEachIndexed { index, (scope, gaining) ->
+                val later = added.drop(index).map { it.first.id }.toSet()
+                val shipped = defaultGroups[name]?.filter { it !in later }
                 if (name in gaining && scope.id !in result && shipped != null && result.toSet() == shipped.toSet()) result = result + scope.id
             }
             result

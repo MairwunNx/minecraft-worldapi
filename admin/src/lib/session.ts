@@ -27,7 +27,8 @@ export type Permission =
   | "files:write"
   | "tokens:manage"
   | "webhooks:manage"
-  | "code";
+  | "code"
+  | "host:execute";
 
 /** Whether the signed-in account has every one of these; WorldAPI checks again on each call. */
 export const useCan = () => {
