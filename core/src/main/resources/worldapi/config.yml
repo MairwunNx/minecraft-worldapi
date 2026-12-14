@@ -241,16 +241,27 @@ scripts:
     - java/lang/reflect/
     - java/lang/invoke/MethodHandles$Lookup#find
     - java/lang/invoke/MethodHandles$Lookup#unreflect
+    - java/lang/invoke/MethodHandles$Lookup#defineClass
+    - java/lang/invoke/MethodHandles$Lookup#defineHiddenClass
+    - java/lang/invoke/MethodHandles$Lookup#bind
+    - java/lang/invoke/MethodHandles$Lookup#ensureInitialized
+    - java/lang/invoke/MethodHandles#privateLookupIn
     - java/lang/Class#forName
     - java/lang/Class#getDeclared
     - java/lang/Class#getMethod
     - java/lang/Class#getField
     - java/lang/Class#getConstructor
     - java/lang/ClassLoader
-    - java/net/URLClassLoader
+    - java/net/
     - java/lang/foreign/
     - java/io/File
     - java/io/RandomAccessFile
+    - java/io/PrintWriter#<init>
+    - java/io/PrintStream#<init>
+    - java/util/Formatter#<init>
+    - java/util/zip/ZipFile
+    - java/util/jar/JarFile
+    - java/util/logging/FileHandler
     - java/nio/file/
     - java/nio/channels/FileChannel
 
