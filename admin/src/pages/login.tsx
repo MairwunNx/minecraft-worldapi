@@ -2,7 +2,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Gamepad2 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -123,7 +122,6 @@ export const LoginPage = () => {
     <AuthFrame title={first ? t("login.firstTitle") : t("login.title")} description={first ? t("login.firstText") : t("login.text")}>
       {first && !linkCode && (
         <Alert className="mb-4">
-          <Gamepad2 className="size-4" aria-hidden />
           <AlertDescription>
             <span>
               {t("login.hintBefore")} <code className="font-mono text-foreground">/worldapi admin</code>

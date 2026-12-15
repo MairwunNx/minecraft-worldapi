@@ -15,7 +15,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { copy } from "@/lib/copy";
 import { errorText } from "@/lib/forms";
@@ -33,13 +32,11 @@ export const PageHeader = ({ title, description, actions }: { title: string; des
 );
 
 export const StatTile = ({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) => (
-  <Card className="gap-0 py-3">
-    <CardContent className="flex min-w-0 flex-col gap-0.5 px-4">
-      <span className="truncate text-xs font-medium text-muted-foreground">{label}</span>
-      <span className="tabular truncate text-xl font-semibold tracking-tight">{value}</span>
-      {hint && <span className="truncate text-xs text-muted-foreground">{hint}</span>}
-    </CardContent>
-  </Card>
+  <div className="flex min-w-0 flex-col gap-0.5">
+    <span className="truncate text-xs text-muted-foreground">{label}</span>
+    <span className="tabular truncate text-xl font-semibold tracking-tight">{value}</span>
+    {hint && <span className="truncate text-xs text-muted-foreground">{hint}</span>}
+  </div>
 );
 
 export const Loading = ({ rows = 4 }: { rows?: number }) => (
@@ -142,13 +139,14 @@ export const Definition = ({ items }: { items: Array<[string, ReactNode]> }) => 
 
 const LIVE: Record<LinkState, string> = { open: "bg-success", connecting: "bg-warning", closed: "bg-muted-foreground" };
 
-/** Whether the WebSocket is up: a dot and a word, never color alone. */
+/** The WebSocket's state, shown only when it needs attention or the view is paused: a dot and a word, never color alone. */
 export const LiveBadge = ({ paused }: { paused?: boolean }) => {
   const { t } = useTranslation();
   const { state } = useLink();
+  if (!paused && state === "open") return null;
   return (
     <Badge variant="outline" className="gap-1.5 font-normal">
-      <span className={cn("size-2 rounded-full", paused ? "bg-warning" : LIVE[state], state === "open" && !paused && "animate-pulse")} aria-hidden />
+      <span className={cn("size-2 rounded-full", paused ? "bg-warning" : LIVE[state], state === "connecting" && "animate-pulse")} aria-hidden />
       {paused ? t("live.paused") : t(`live.${state}`)}
     </Badge>
   );

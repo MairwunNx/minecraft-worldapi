@@ -25,16 +25,9 @@ export const LiveChart = <T extends { at: number }>({
   domain?: [number | "auto" | "dataMin" | "dataMax", number | "auto" | "dataMin" | "dataMax"];
 }) => {
   const config = { [y]: { label, color: `var(--chart-${color})` } } satisfies ChartConfig;
-  const id = `fill-${y}-${color}`;
   return (
     <ChartContainer config={config} className="aspect-auto h-36 w-full">
       <AreaChart data={data} margin={{ left: 0, right: 4, top: 6 }}>
-        <defs>
-          <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={`var(--color-${y})`} stopOpacity={0.16} />
-            <stop offset="100%" stopColor={`var(--color-${y})`} stopOpacity={0.02} />
-          </linearGradient>
-        </defs>
         <CartesianGrid vertical={false} />
         <XAxis dataKey="at" type="number" scale="time" domain={["dataMin", "dataMax"]} {...axis} tickFormatter={(v: number) => time(v).slice(0, 5)} minTickGap={32} />
         <YAxis {...axis} width={44} domain={domain ?? [0, "auto"]} tickFormatter={(v: number) => format(v)} />
@@ -47,7 +40,7 @@ export const LiveChart = <T extends { at: number }>({
             />
           }
         />
-        <Area dataKey={y as never} type="monotone" isAnimationActive={false} stroke={`var(--color-${y})`} strokeWidth={2} fill={`url(#${id})`} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} />
+        <Area dataKey={y as never} type="monotone" isAnimationActive={false} stroke={`var(--color-${y})`} strokeWidth={2} fill={`var(--color-${y})`} fillOpacity={0.12} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} />
       </AreaChart>
     </ChartContainer>
   );

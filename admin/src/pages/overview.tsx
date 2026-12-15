@@ -32,7 +32,7 @@ const Tiles = ({ server, live }: { server?: Schema<"ServerInfo">; live: Performa
   const players = live ? live.worlds.reduce((sum, world) => sum + world.players, 0) : server?.onlinePlayers;
   const uptime = server ? (now - Date.parse(server.startedAt)) / 1000 : undefined;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+    <div className="grid grid-cols-2 gap-x-6 gap-y-4 border-y py-4 sm:grid-cols-3 xl:grid-cols-6">
       <StatTile label={t("overview.tps")} value={tps === undefined ? "—" : number(tps, 1)} hint={live && t("overview.tpsHint", { five: number(live.tps.fiveMinutes, 1), fifteen: number(live.tps.fifteenMinutes, 1) })} />
       <StatTile label={t("overview.mspt")} value={mspt === undefined ? "—" : `${number(mspt, 1)} ms`} hint={live && t("overview.msptHint", { p95: number(live.mspt.p95, 1) })} />
       <StatTile label={t("overview.heap")} value={bytes(heapUsed)} hint={heapMax ? t("overview.of", { max: bytes(heapMax) }) : undefined} />

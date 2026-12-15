@@ -54,14 +54,14 @@
     "noGroups": "No groups"
   },
   "live": {
-    "open": "Live",
+    "open": "Connected",
     "connecting": "Connecting…",
     "closed": "Offline",
     "paused": "Paused"
   },
   "login": {
     "title": "Sign in",
-    "text": "The admin panel of this server’s WorldAPI.",
+    "text": "Sign in to manage this server through WorldAPI.",
     "firstTitle": "Create the first account",
     "firstText": "Nobody has an account yet. The first one comes from a code in game.",
     "hintBefore": "Get a code in game with",
@@ -421,7 +421,7 @@
     "textPrivate": "What players write, newest first: the history, then live messages as they come. Private messages show when WorldAPI records them (events.whispers in config.yml).",
     "filter": "Filter by player or text",
     "player": "Player",
-    "playerHint": "A player's lines and the private messages sent to them",
+    "playerHint": "A player’s lines and the private messages sent to them",
     "channel": "Channel",
     "channels": {
       "all": "All chat",

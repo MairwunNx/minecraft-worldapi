@@ -177,7 +177,7 @@ export const Layout = () => {
           <div className="px-3 text-xs text-muted-foreground">{t("layout.version", { version: status?.version ?? "" })}</div>
         </div>
       </aside>
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background/90 px-4 backdrop-blur lg:hidden">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background px-4 lg:hidden">
         <Link to="/">
           <Logo />
         </Link>
