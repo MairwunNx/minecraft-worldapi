@@ -40,3 +40,5 @@ Installation, tokens, configuration, the whole API, and more are in the [wiki on
 - **[Mo’Bosses](https://github.com/MairwunNx/mobosses)** – monsters that spawn as bosses with classes, abilities, and loot.
 - **[minecraft-exporter](https://github.com/MairwunNx/minecraft-exporter)** – Prometheus metrics from WorldAPI.
 - **[minecraft-grafana](https://github.com/MairwunNx/minecraft-grafana)** – the Grafana dashboard for WorldAPI.
+
+> Made by Pavel Erokhin (Павел Ерохин), aka mairwunnx.
