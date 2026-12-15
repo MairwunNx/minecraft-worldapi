@@ -16,9 +16,7 @@
 
 [Русская версия](https://github.com/MairwunNx/minecraft-worldapi/blob/master/README.RU.md)
 
-[![Play on Moonlands: pure vanilla, hard mobs, AI, claims. minecraft.mairwunnx.com](https://raw.githubusercontent.com/MairwunNx/minecraft-worldapi/master/media/og-adv-image.png)](https://minecraft.mairwunnx.com)
-
-WorldAPI feeds the site of Moonlands, my hard survival server with friends: the live player list, the event feed, and the hall of fame. Ask it yourself: `curl https://minecraft.mairwunnx.com/worldapi/api/v1/server`.
+WorldAPI feeds the site of Moonlands, my hard survival server with friends: the live player list, the event feed, and the hall of fame.
 
 ## What you get
 
@@ -57,6 +55,10 @@ The [wiki](https://github.com/MairwunNx/minecraft-worldapi/wiki) has everything,
 **For server owners:** [Installation](https://github.com/MairwunNx/minecraft-worldapi/wiki/Installation) · [Singleplayer](https://github.com/MairwunNx/minecraft-worldapi/wiki/Singleplayer) · [First steps](https://github.com/MairwunNx/minecraft-worldapi/wiki/First-steps) · [Tokens and permissions](https://github.com/MairwunNx/minecraft-worldapi/wiki/Tokens-and-permissions) · [Admin panel](https://github.com/MairwunNx/minecraft-worldapi/wiki/Admin-panel) · [Webhooks](https://github.com/MairwunNx/minecraft-worldapi/wiki/Webhooks) · [Configuration](https://github.com/MairwunNx/minecraft-worldapi/wiki/Configuration) · [Reverse proxy](https://github.com/MairwunNx/minecraft-worldapi/wiki/Reverse-proxy) · [Security](https://github.com/MairwunNx/minecraft-worldapi/wiki/Security) · [Monitoring](https://github.com/MairwunNx/minecraft-worldapi/wiki/Monitoring) · [MCP](https://github.com/MairwunNx/minecraft-worldapi/wiki/MCP) · [FAQ](https://github.com/MairwunNx/minecraft-worldapi/wiki/FAQ)
 
 **For developers:** [REST API](https://github.com/MairwunNx/minecraft-worldapi/wiki/REST-API) · [WebSocket](https://github.com/MairwunNx/minecraft-worldapi/wiki/WebSocket) · [Extensions](https://github.com/MairwunNx/minecraft-worldapi/wiki/Extensions) · [Expansions](https://github.com/MairwunNx/minecraft-worldapi/wiki/Expansions) · [Java scripts](https://github.com/MairwunNx/minecraft-worldapi/wiki/Java-scripts) · [Building from source](https://github.com/MairwunNx/minecraft-worldapi/wiki/Building-from-source) · [Architecture](https://github.com/MairwunNx/minecraft-worldapi/wiki/Architecture) · [Development](https://github.com/MairwunNx/minecraft-worldapi/wiki/Development) · [Releasing](https://github.com/MairwunNx/minecraft-worldapi/wiki/Releasing)
+
+## Try it live
+
+WorldAPI runs on Moonlands, my hard survival server. Ask it yourself: `curl https://minecraft.mairwunnx.com/worldapi/api/v1/server`.
 
 ## Related projects
 
