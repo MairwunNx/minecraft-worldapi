@@ -4,12 +4,14 @@ title: 'Итог 4.11.0: проверка на трёх платформах и 
 status: To Do
 assignee: []
 created_date: '2026-12-14T22:07:20Z'
+updated_date: '2026-12-15T15:16:20Z'
 labels:
   - docs
 milestone: m-2
 dependencies:
   - TASK-4.3
   - TASK-4.4
+  - TASK-4.6
 parent_task_id: TASK-4
 priority: medium
 type: chore
