@@ -3,8 +3,8 @@ plugins {
     kotlin("plugin.serialization")
 }
 
-val ktorVersion = "3.6.2"
-val exposedVersion = "1.6.1"
+val ktorVersion = "3.6.3"
+val exposedVersion = "1.6.2"
 
 // Everything that doesn't touch a game platform: no Bukkit, no Minecraft, no loader. paper builds on it now, and the mods
 // will through modcore, so another platform is only an adapter.

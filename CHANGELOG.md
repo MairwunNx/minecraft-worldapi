@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.9.1
+
+- ⬆️ **Updated libraries.** Ktor 3.6.3 and Exposed 1.6.2 inside every jar, Fabric API 0.170.0 for the Fabric mod, and the admin panel's packages, Vite 8.4.5 and TypeScript 7.1 among them. Nothing changes in how WorldAPI works.
+
 ## 4.9.0
 
 An AI agent, or you, can now run the server through WorldAPI alone: put a plugin on it from Modrinth or from your disk, run a shell command when you allow it, restart the server and wait until it's back, then see how the new run loaded. The admin panel does all of it in the browser, and world files open as text.

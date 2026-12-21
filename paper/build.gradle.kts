@@ -16,7 +16,7 @@ plugins {
 val mods = providers.gradleProperty("worldapi.mods").map(String::toBoolean).getOrElse(false)
 val jarName = if (mods) "worldapi-paper" else "worldapi"
 
-val ktorVersion = "3.6.2"
+val ktorVersion = "3.6.3"
 
 dependencies {
     // What doesn't touch Bukkit: the HTTP server's pieces, the config, the store, the models. Shaded with its libraries.
