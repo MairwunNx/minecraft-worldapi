@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.9.2
+
+- ⬆️ **Updated libraries.** The Paper API build 278 and NeoForm 26.3-2 for the mods, and the admin panel's packages, jsdiff 10 and the Inter and JetBrains Mono fonts 6 among them. Nothing changes in how WorldAPI works.
+
 ## 4.9.1
 
 - ⬆️ **Updated libraries.** Ktor 3.6.3 and Exposed 1.6.2 inside every jar, Fabric API 0.170.0 for the Fabric mod, and the admin panel's packages, Vite 8.4.5 and TypeScript 7.1 among them. Nothing changes in how WorldAPI works.
