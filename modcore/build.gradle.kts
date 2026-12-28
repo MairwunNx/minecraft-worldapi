@@ -18,7 +18,7 @@ kotlin.sourceSets.named("gametest") {
 // Whatever reads or changes the world the same way on Fabric and NeoForge lives here; `fabric` and `neoforge` hand in
 // what their loader does differently (see `Loader`).
 neoForge {
-    neoFormVersion = "26.3-1"
+    neoFormVersion = "26.3-2"
     addModdingDependenciesTo(gametest)
     // ParityTest loads the routes, whose classes name the game's.
     addModdingDependenciesTo(sourceSets.test.get())
