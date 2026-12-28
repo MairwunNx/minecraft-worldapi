@@ -1,7 +1,8 @@
 # Changelog
 
-## 4.9.2
+## 4.10.0
 
+- 🎮 **Runs on Minecraft 26.4.1.** The plugin needs Paper 26.4.1 (its builds are still beta), the Fabric mod Fabric API 0.170.1 for 26.4.1, and the NeoForge mod NeoForge 26.4.1.7-beta or newer, on Java 25 as before. Servers still on 26.3 keep 4.9.1. `/worldapi` on the mods answers the same operators, LuckPerms' `worldapi.admin`, and singleplayer owners as before, and `/server/commands` lists and runs the mods' commands as it did.
 - ⬆️ **Updated libraries.** The Paper API build 278 and NeoForm 26.3-2 for the mods, and the admin panel's packages, jsdiff 10 and the Inter and JetBrains Mono fonts 6 among them. Nothing changes in how WorldAPI works.
 
 ## 4.9.1

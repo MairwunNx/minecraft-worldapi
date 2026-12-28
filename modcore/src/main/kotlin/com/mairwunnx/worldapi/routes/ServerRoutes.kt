@@ -175,14 +175,16 @@ val serverRoutes = endpoints("Server", Scope.SERVER_READ) {
             val capture = api.console.capture()
             val source = api.server.createCommandSourceStack()
             val commands = api.server.commands
-            val parse = commands.dispatcher.parse(command, source)
+            // No world to run in yet, while the server loads.
+            val parse = source?.let { commands.parseBox().parse(command, net.minecraft.commands.ParseContext.of(it)) }
             // A command with bad syntax is the caller's mistake, not a server error: report it as output.
-            val error = net.minecraft.commands.Commands.getParseException(parse)
+            val error = if (parse == null || parse.isEmpty) null else runCatching { parse.unpack() }.exceptionOrNull()
             val result = when {
-                parse.context.nodes.isEmpty() -> false to "Unknown command: ${command.substringBefore(' ')}"
+                source == null || parse == null -> false to "The server has no world loaded yet"
+                parse.isEmpty -> false to "Unknown command: ${command.substringBefore(' ')}"
                 error != null -> false to (error.message ?: "The command failed")
                 else -> {
-                    commands.performCommand(parse, command)
+                    net.minecraft.commands.Commands.performCommand(source, parse, command)
                     true to null
                 }
             }

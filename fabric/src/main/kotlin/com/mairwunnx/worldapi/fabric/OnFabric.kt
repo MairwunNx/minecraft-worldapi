@@ -2,9 +2,14 @@ package com.mairwunnx.worldapi.fabric
 
 import com.mairwunnx.worldapi.modcore.Loader
 import net.fabricmc.loader.api.FabricLoader
+import net.fabricmc.fabric.api.permission.v1.PermissionContext
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates
 import net.minecraft.commands.CommandSourceStack
+import net.minecraft.server.level.ServerPlayer
+import net.minecraft.server.permissions.PermissionLevel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.function.Predicate
 
 /** Fabric as the shared mod's loader: Fabric Loader's mod list and fabric-permissions-api. */
 object OnFabric : Loader {
@@ -44,4 +49,14 @@ object OnFabric : Loader {
 
     override fun permission(source: CommandSourceStack, permission: String, fallback: Boolean) =
         if (permissions) me.lucko.fabric.api.permissions.v0.Permissions.check(source, permission, fallback) else fallback
+
+    // Fabric API's own kind, the one its commands mixin lets into the game's trees; a context names its sender or its player.
+    override fun requirement(allowed: (CommandSourceStack?, ServerPlayer?, Boolean) -> Boolean): Predicate<CommandSourceStack> =
+        PermissionPredicates.custom({ context ->
+            allowed(
+                context.get(PermissionContext.COMMAND_SOURCE_STACK),
+                context.get(PermissionContext.ENTITY) as? ServerPlayer,
+                context.permissionLevel().isEqualOrHigherThan(PermissionLevel.GAMEMASTERS),
+            )
+        }, false)
 }

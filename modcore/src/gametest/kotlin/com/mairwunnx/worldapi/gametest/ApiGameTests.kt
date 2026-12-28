@@ -138,18 +138,42 @@ class ApiGameTests {
     @GameTest(maxTicks = Api.TICKS)
     fun playersShowWhatTheyLookAt(helper: GameTestHelper) {
         val player = Api.player(helper)
-        // A wall of gold in front, south of the player, who looks straight south.
+        // A wall of gold in front, south of the player in the test's own frame, which 26.4 may turn: the player looks
+        // straight at it, and sees the face that frame calls north.
         for (y in 1..5) helper.setBlock(BlockPos(1, y, 5), Blocks.GOLD_BLOCK)
-        player.yRot = 0f
-        player.xRot = 0f
+        player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, helper.absoluteVec(net.minecraft.world.phys.Vec3(1.5, 2.0 + player.eyeHeight, 5.5)))
+        val face = helper.testRotation.rotate(net.minecraft.core.Direction.NORTH).serializedName
         helper.expect(Api.get("/players/${player.uuid}?include=target")) { answer ->
             val target = answer.json.jsonObject["target"]?.jsonObject
             when {
                 answer.status != 200 -> "GET a player with target failed"
                 target?.get("block")?.jsonObject?.get("type")?.jsonPrimitive?.content != "minecraft:gold_block" -> "the player doesn't look at the gold"
-                target["face"]?.jsonPrimitive?.content != "north" -> "the gold's north face isn't the one in sight"
+                target["face"]?.jsonPrimitive?.content != face -> "the gold's $face face isn't the one in sight"
                 else -> null
             }.also { player.connection.disconnect(net.minecraft.network.chat.Component.literal("done")) }
+        }
+    }
+
+    @GameTest
+    fun worldapiCommandIsForOperators(helper: GameTestHelper) {
+        // Since 26.4 the game parses with its own copy of the tree, which keeps `requires` only in the loader's kind.
+        val player = Api.player(helper)
+        val server = helper.level.server
+        fun runs(source: net.minecraft.commands.CommandSourceStack) = server.commands.parseBox()
+            .parse("worldapi status", net.minecraft.commands.ParseContext.of(source))
+            .let { !it.isEmpty && runCatching { it.unpack() }.isSuccess }
+        val stranger = runs(player.createCommandSourceStack())
+        val console = server.createCommandSourceStack()!!
+        // A command block: a game master without a player. The test server makes operators level 0, so none here.
+        val block = runs(console.withPermission(net.minecraft.server.permissions.LevelBasedPermissionSet.GAMEMASTER))
+        val below = runs(console.withPermission(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR))
+        player.connection.disconnect(net.minecraft.network.chat.Component.literal("done"))
+        when {
+            stranger -> helper.fail("a player who isn't an operator may run /worldapi")
+            !runs(console) -> helper.fail("the console may not run /worldapi")
+            !block -> helper.fail("a game master may not run /worldapi")
+            below -> helper.fail("a moderator may run /worldapi")
+            else -> helper.succeed()
         }
     }
 

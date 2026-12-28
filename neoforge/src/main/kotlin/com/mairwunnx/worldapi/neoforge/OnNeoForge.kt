@@ -3,6 +3,7 @@ package com.mairwunnx.worldapi.neoforge
 import com.mairwunnx.worldapi.modcore.Loader
 import com.mairwunnx.worldapi.modcore.WorldApiCommand
 import net.minecraft.commands.CommandSourceStack
+import net.minecraft.server.level.ServerPlayer
 import net.minecraft.server.permissions.Permissions
 import net.neoforged.fml.ModList
 import net.neoforged.fml.config.ModConfig
@@ -11,10 +12,12 @@ import net.neoforged.fml.loading.FMLConfig
 import net.neoforged.fml.loading.FMLPaths
 import net.neoforged.neoforge.server.permission.PermissionAPI
 import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent
+import net.neoforged.neoforge.server.permission.handler.NeoPermissionProviderCheck
 import net.neoforged.neoforge.server.permission.nodes.PermissionNode
 import net.neoforged.neoforge.server.permission.nodes.PermissionTypes
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
+import java.util.function.Predicate
 
 /** NeoForge as the shared mod's loader: FML's mod list and NeoForge's PermissionAPI. */
 object OnNeoForge : Loader {
@@ -87,4 +90,11 @@ object OnNeoForge : Loader {
             fallback
         }
     }
+
+    // NeoForge's own kind, the one its patches let into the game's trees; they pass a sender, or a context with its player.
+    override fun requirement(allowed: (CommandSourceStack?, ServerPlayer?, Boolean) -> Boolean): Predicate<CommandSourceStack> =
+        NeoPermissionProviderCheck { supplier ->
+            val source = supplier as? CommandSourceStack
+            allowed(source, source?.player ?: supplier.player(), supplier.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+        }
 }

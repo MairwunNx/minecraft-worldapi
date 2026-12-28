@@ -21,7 +21,7 @@
 
 ## Get started
 
-1. Put the jar in `plugins/` of a Paper 26.3 server (or a fork of it), or in `mods/` of a Fabric (with Fabric API) or NeoForge server or game, on Java 25, and restart. With [itzg/minecraft-server](https://docker-minecraft-server.readthedocs.io), add `worldapi` to `MODRINTH_PROJECTS` instead. Playing alone? The wiki’s [Singleplayer](https://github.com/MairwunNx/minecraft-worldapi/wiki/Singleplayer) page connects an AI agent in two minutes.
+1. Put the jar in `plugins/` of a Paper 26.4.1 server (or a fork of it), or in `mods/` of a Fabric (with Fabric API) or NeoForge server or game, on Java 25, and restart. With [itzg/minecraft-server](https://docker-minecraft-server.readthedocs.io), add `worldapi` to `MODRINTH_PROJECTS` instead. Playing alone? The wiki’s [Singleplayer](https://github.com/MairwunNx/minecraft-worldapi/wiki/Singleplayer) page connects an AI agent in two minutes.
 2. Ask it something: `curl http://localhost:8110/api/v1/server`. Run `/worldapi admin` in game for the admin panel.
 3. Before you open port 8110 to the internet, put it [behind HTTPS](https://github.com/MairwunNx/minecraft-worldapi/wiki/Reverse-proxy): plain HTTP sends tokens and passwords in the open.
 

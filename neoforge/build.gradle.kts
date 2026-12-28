@@ -7,8 +7,8 @@ plugins {
     id("com.gradleup.shadow")
 }
 
-val minecraft = "26.3"
-val neoforgeVersion = "26.3.0.119"
+val minecraft = "26.4.1"
+val neoforgeVersion = "26.4.1.7-beta"
 val sqlite = "3.55.0.0"
 
 base {

@@ -29,7 +29,6 @@ import com.mairwunnx.worldapi.model.FillResult
 import com.mairwunnx.worldapi.model.HighestBlock
 import kotlinx.coroutines.future.await
 import net.minecraft.core.BlockPos
-import net.minecraft.core.QuartPos
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerLevel
@@ -147,7 +146,7 @@ val blockRoutes = endpoints("Blocks", Scope.SERVER_READ) {
         loadBlockChunk(world, x, z)
         main {
             val pos = BlockPos(x, y, z)
-            val biome = world.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z)).value()
+            val biome = world.getBiome(x, y, z).value()
             BiomeView(world.biomeKey(pos), (biome as BiomeAccess).`worldapi$temperature`(pos, world.seaLevel).toDouble(), downfall(biome))
         }
     }

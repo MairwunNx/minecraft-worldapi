@@ -10,9 +10,9 @@ plugins {
     id("com.gradleup.shadow")
 }
 
-val minecraft = "26.3"
+val minecraft = "26.4.1"
 val loader = "0.20.1"
-val fabricApi = "0.170.0+26.3"
+val fabricApi = "0.170.1+26.4.1"
 
 // Once the mods are released, each platform's jar carries its name, as “Platforms” in CLAUDE.md says.
 base {

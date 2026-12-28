@@ -1,7 +1,7 @@
 name: WorldAPI
 version: '${version}'
 main: com.mairwunnx.worldapi.WorldApiPlugin
-api-version: '26.3'
+api-version: '26.4.1'
 description: Exposes the world, players, and events over REST and WebSocket
 author: MairwunNx
 website: https://github.com/MairwunNx/minecraft-worldapi

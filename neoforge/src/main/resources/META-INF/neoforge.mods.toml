@@ -27,7 +27,7 @@ side = "BOTH"
 [[dependencies.worldapi]]
 modId = "minecraft"
 type = "required"
-versionRange = "[${minecraft},26.4)"
+versionRange = "[${minecraft},26.5)"
 ordering = "NONE"
 side = "BOTH"
 

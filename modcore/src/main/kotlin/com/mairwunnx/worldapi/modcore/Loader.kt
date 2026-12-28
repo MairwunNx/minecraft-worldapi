@@ -3,6 +3,7 @@ package com.mairwunnx.worldapi.modcore
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.server.level.ServerPlayer
 import java.nio.file.Path
+import java.util.function.Predicate
 
 /**
  * What differs between the mod loaders, behind one face. Fabric and NeoForge each hand theirs to [Mod] when the game
@@ -49,6 +50,13 @@ interface Loader {
 
     /** A permissions mod's answer for a command's sender, or [fallback] without one. */
     fun permission(source: CommandSourceStack, permission: String, fallback: Boolean): Boolean
+
+    /**
+     * A command's `requires` built from [allowed]. Since 26.4 the game copies the command tree into trees of its own
+     * and takes only the predicates it knows how to carry there, each loader's kind; they see a sender, a player, or
+     * both, and whether it's a game master.
+     */
+    fun requirement(allowed: (source: CommandSourceStack?, player: ServerPlayer?, gamemaster: Boolean) -> Boolean): Predicate<CommandSourceStack>
 
     /**
      * The id of the mod whose jar holds [type], or null where the loader can't tell: whose a command is, from the class

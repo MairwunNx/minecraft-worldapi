@@ -5,7 +5,9 @@ import com.mairwunnx.worldapi.modcore.Loader
 import com.mojang.brigadier.CommandDispatcher
 import com.mojang.brigadier.tree.CommandNode
 import com.mojang.brigadier.tree.RootCommandNode
-import net.minecraft.commands.CommandSourceStack
+import com.mairwunnx.worldapi.mixin.CommandBoxAccess
+import net.minecraft.commands.ParseBox
+import net.minecraft.commands.ParseContext
 import net.minecraft.server.MinecraftServer
 
 /**
@@ -21,12 +23,14 @@ class ModCommands(private val server: MinecraftServer, private val loader: Loade
 
     /** Server thread only. */
     fun catalog(): CommandCatalog {
-        val dispatcher = server.commands.dispatcher
-        return cache.get(listOf(System.identityHashCode(dispatcher), dispatcher.root.children.size)) { build(dispatcher) }
+        // Since 26.4 the server keeps its tree only as its parse box made it, the commands themselves left as they are.
+        val box = server.commands.parseBox()
+        val dispatcher = (box as CommandBoxAccess).`worldapi$dispatcher`()
+        return cache.get(listOf(System.identityHashCode(dispatcher), dispatcher.root.children.size)) { build(box, dispatcher) }
     }
 
     /** Where a node that only redirects leads; never the root, which `execute run` leads to. */
-    private fun target(node: CommandNode<CommandSourceStack>): CommandNode<CommandSourceStack> {
+    private fun target(node: CommandNode<ParseContext>): CommandNode<ParseContext> {
         var at = node
         repeat(8) {
             val next = at.redirect ?: return at
@@ -37,20 +41,20 @@ class ModCommands(private val server: MinecraftServer, private val loader: Loade
     }
 
     /** The first code under [node], whose class says whose command it is. */
-    private fun code(node: CommandNode<CommandSourceStack>, depth: Int = 0): Class<*>? {
+    private fun code(node: CommandNode<ParseContext>, depth: Int = 0): Class<*>? {
         node.command?.let { return it.javaClass }
         if (depth >= DEPTH) return null
         return node.children.firstNotNullOfOrNull { code(it, depth + 1) }
     }
 
-    private fun owner(node: CommandNode<CommandSourceStack>): String? {
+    private fun owner(node: CommandNode<ParseContext>): String? {
         val type = code(node) ?: return null
         if (type.name.startsWith("net.minecraft.")) return CommandCatalog.MINECRAFT
         return runCatching { loader.owner(type) }.getOrNull()
     }
 
-    private fun build(dispatcher: CommandDispatcher<CommandSourceStack>): CommandCatalog {
-        val groups = LinkedHashMap<CommandNode<CommandSourceStack>, MutableList<String>>()
+    private fun build(box: ParseBox, dispatcher: CommandDispatcher<ParseContext>): CommandCatalog {
+        val groups = LinkedHashMap<CommandNode<ParseContext>, MutableList<String>>()
         for (child in dispatcher.root.children) groups.getOrPut(target(child)) { mutableListOf() } += child.name.lowercase()
         val entries = groups.map { (node, labels) ->
             val plain = labels.filter { ':' !in it }
@@ -60,7 +64,7 @@ class ModCommands(private val server: MinecraftServer, private val loader: Loade
             val source = namespaced.firstOrNull()?.substringBefore(':') ?: owner(node)
             node to CommandInfo(name, (plain - name).sorted(), source, null, null)
         }
-        val usages = usages(dispatcher, entries.map { it.first })
+        val usages = usages(box, entries.map { it.first })
         return CommandCatalog(entries.map { (node, info) ->
             val usage = usages[node]?.let { "/${info.name}" + it.substringAfter(' ', "").let { rest -> if (rest.isEmpty()) "" else " $rest" } }
             if (usage != null) info.copy(usage = CommandCatalog.text(usage)) else info
@@ -68,11 +72,12 @@ class ModCommands(private val server: MinecraftServer, private val loader: Loade
     }
 
     /** Usage as the console may use each command; a root of its own, so adding the nodes leaves the real tree alone. */
-    private fun usages(dispatcher: CommandDispatcher<CommandSourceStack>, nodes: List<CommandNode<CommandSourceStack>>): Map<CommandNode<CommandSourceStack>, String> {
-        val root = RootCommandNode<CommandSourceStack>()
+    private fun usages(box: ParseBox, nodes: List<CommandNode<ParseContext>>): Map<CommandNode<ParseContext>, String> {
+        val root = RootCommandNode<ParseContext>()
         val shown = nodes.distinctBy { it.name }
         shown.forEach { root.addChild(it) }
-        val smart = runCatching { dispatcher.getSmartUsage(root, server.createCommandSourceStack()) }.getOrDefault(emptyMap())
+        val source = server.createCommandSourceStack() ?: return emptyMap()
+        val smart = runCatching { box.getSmartUsage(root, ParseContext.of(source)) }.getOrDefault(emptyMap())
         val byName = shown.associateBy { it.name }
         return nodes.mapNotNull { node -> (smart[node] ?: smart[byName[node.name]])?.let { node to "/$it" } }.toMap()
     }

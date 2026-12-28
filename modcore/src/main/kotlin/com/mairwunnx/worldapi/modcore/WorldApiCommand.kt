@@ -2,12 +2,13 @@ package com.mairwunnx.worldapi.modcore
 
 import com.mairwunnx.worldapi.game.components
 import com.mojang.brigadier.Command
-import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import net.minecraft.ChatFormatting
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
+import net.minecraft.commands.arguments.StringArgument
+import net.minecraft.commands.suggestions.SuggestionProviders
 import net.minecraft.network.chat.ClickEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.HoverEvent
@@ -27,7 +28,7 @@ object WorldApiCommand {
     private val NAME = Regex("[A-Za-z0-9_-]{1,32}")
 
     fun build(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("worldapi")
-        .requires(::allowed)
+        .requires(Mod.loader.requirement(::allowed))
         .executes { run(it) { source, runtime -> runtime.status().forEach { line -> source.sendSystemMessage(Component.literal(line)) } } }
         .then(Commands.literal("status").executes { run(it) { source, runtime -> runtime.status().forEach { line -> source.sendSystemMessage(Component.literal(line)) } } })
         .then(Commands.literal("reload").executes {
@@ -42,52 +43,52 @@ object WorldApiCommand {
         .then(
             Commands.literal("admin")
                 .executes { run(it) { source, runtime -> admin(source, runtime, null) } }
-                .then(Commands.argument("group", StringArgumentType.word())
-                    .suggests { context, builder ->
+                .then(Commands.argument("group", StringArgument.word())
+                    .suggests(SuggestionProviders.serverOnly { _, _, builder ->
                         Mod.runtime?.config?.get()?.auth?.groups?.keys?.filter { name -> name.startsWith(builder.remainingLowerCase) }?.forEach(builder::suggest)
                         builder.buildFuture()
-                    }
-                    .executes { run(it) { source, runtime -> admin(source, runtime, StringArgumentType.getString(it, "group")) } }),
+                    })
+                    .executes { run(it) { source, runtime -> admin(source, runtime, StringArgument.getString(it, "group")) } }),
         )
         .then(
             Commands.literal("webhook")
                 .executes { run(it) { source, runtime -> webhook(source, runtime, emptyList()) } }
-                .then(Commands.argument("step", StringArgumentType.greedyString()).executes {
-                    run(it) { source, runtime -> webhook(source, runtime, StringArgumentType.getString(it, "step").split(' ').filter(String::isNotEmpty)) }
+                .then(Commands.argument("step", StringArgument.greedyString()).executes {
+                    run(it) { source, runtime -> webhook(source, runtime, StringArgument.getString(it, "step").split(' ').filter(String::isNotEmpty)) }
                 }),
         )
         .then(
             Commands.literal("mcp").then(
-                Commands.argument("name", StringArgumentType.word())
-                    .executes { run(it) { source, runtime -> mcp(source, runtime, StringArgumentType.getString(it, "name"), "viewer") } }
-                    .then(Commands.argument("group", StringArgumentType.word())
-                        .suggests { _, builder ->
+                Commands.argument("name", StringArgument.word())
+                    .executes { run(it) { source, runtime -> mcp(source, runtime, StringArgument.getString(it, "name"), "viewer") } }
+                    .then(Commands.argument("group", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly { _, _, builder ->
                             Mod.runtime?.config?.get()?.auth?.groups?.keys?.filter { name -> name.startsWith(builder.remainingLowerCase) }?.forEach(builder::suggest)
                             builder.buildFuture()
-                        }
-                        .executes { run(it) { source, runtime -> mcp(source, runtime, StringArgumentType.getString(it, "name"), StringArgumentType.getString(it, "group")) } }),
+                        })
+                        .executes { run(it) { source, runtime -> mcp(source, runtime, StringArgument.getString(it, "name"), StringArgument.getString(it, "group")) } }),
             ),
         )
         .then(
             Commands.literal("token")
                 .then(Commands.literal("list").executes { run(it) { source, runtime -> tokens(runtime).forEach { line -> source.sendSystemMessage(Component.literal(line)) } } })
                 .then(Commands.literal("create").then(
-                    Commands.argument("name", StringArgumentType.word())
-                        .executes { run(it) { source, runtime -> create(source, runtime, StringArgumentType.getString(it, "name"), "viewer") } }
-                        .then(Commands.argument("group", StringArgumentType.word())
-                            .suggests { _, builder ->
+                    Commands.argument("name", StringArgument.word())
+                        .executes { run(it) { source, runtime -> create(source, runtime, StringArgument.getString(it, "name"), "viewer") } }
+                        .then(Commands.argument("group", StringArgument.word())
+                            .suggests(SuggestionProviders.serverOnly { _, _, builder ->
                                 Mod.runtime?.config?.get()?.auth?.groups?.keys?.filter { name -> name.startsWith(builder.remainingLowerCase) }?.forEach(builder::suggest)
                                 builder.buildFuture()
-                            }
-                            .executes { run(it) { source, runtime -> create(source, runtime, StringArgumentType.getString(it, "name"), StringArgumentType.getString(it, "group")) } }),
+                            })
+                            .executes { run(it) { source, runtime -> create(source, runtime, StringArgument.getString(it, "name"), StringArgument.getString(it, "group")) } }),
                 ))
                 .then(Commands.literal("revoke").then(
-                    Commands.argument("name", StringArgumentType.word())
-                        .suggests { _, builder ->
+                    Commands.argument("name", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly { _, _, builder ->
                             Mod.runtime?.api?.tokens?.tokens?.map { it.name }?.filter { name -> name.startsWith(builder.remainingLowerCase) }?.forEach(builder::suggest)
                             builder.buildFuture()
-                        }
-                        .executes { run(it) { source, runtime -> revoke(source, runtime, StringArgumentType.getString(it, "name")) } },
+                        })
+                        .executes { run(it) { source, runtime -> revoke(source, runtime, StringArgument.getString(it, "name")) } },
                 )),
         )
 
@@ -112,10 +113,15 @@ object WorldApiCommand {
     }
 
     /** The owner of a singleplayer world, an operator, or whoever a permissions mod lets in. */
-    fun allowed(source: CommandSourceStack): Boolean {
-        val player = source.player
-        if (player != null && owner(player)) return true
-        return Mod.loader.permission(source, PERMISSION, source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+    fun allowed(source: CommandSourceStack): Boolean =
+        allowed(source, source.player, source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER))
+
+    /** As the loader's `requires` asks: without a sender, the player's own stands in for it. */
+    fun allowed(source: CommandSourceStack?, player: ServerPlayer?, gamemaster: Boolean): Boolean {
+        val who = player ?: source?.player
+        if (who != null && owner(who)) return true
+        val sender = source ?: who?.createCommandSourceStack() ?: return gamemaster
+        return Mod.loader.permission(sender, PERMISSION, gamemaster)
     }
 
     /** The player whose game runs this singleplayer world, opened to LAN or not. */
@@ -123,7 +129,9 @@ object WorldApiCommand {
 
     private fun run(context: CommandContext<CommandSourceStack>, block: (CommandSourceStack, Runtime) -> Unit): Int {
         val runtime = Mod.runtime
-        if (runtime == null) context.source.sendFailure(Component.literal("WorldAPI is off: the log says why."))
+        // Again here, where the sender is certain, whatever the loader's `requires` let through.
+        if (!allowed(context.source)) context.source.sendFailure(Component.literal("You can't use /worldapi."))
+        else if (runtime == null) context.source.sendFailure(Component.literal("WorldAPI is off: the log says why."))
         else block(context.source, runtime)
         return Command.SINGLE_SUCCESS
     }

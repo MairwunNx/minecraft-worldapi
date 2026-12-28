@@ -21,7 +21,7 @@ val ktorVersion = "3.6.3"
 dependencies {
     // What doesn't touch Bukkit: the HTTP server's pieces, the config, the store, the models. Shaded with its libraries.
     implementation(project(":core"))
-    compileOnly("io.papermc.paper:paper-api:26.3.build.278-stable")
+    compileOnly("io.papermc.paper:paper-api:26.4.1.build.93-beta")
     // Paper ships the SQLite driver, so it stays out of the jar.
     compileOnly("org.xerial:sqlite-jdbc:3.55.0.0")
     // Plan is optional: its section shows on Plan's pages when Plan runs next to WorldAPI.
@@ -29,7 +29,7 @@ dependencies {
     // Anonymous usage counts; bStats insists on being relocated, which the shadow jar does.
     implementation("org.bstats:bstats-bukkit:3.2.1")
 
-    testImplementation("io.papermc.paper:paper-api:26.3.build.278-stable")
+    testImplementation("io.papermc.paper:paper-api:26.4.1.build.93-beta")
     testImplementation("org.xerial:sqlite-jdbc:3.55.0.0")
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
     testImplementation("io.ktor:ktor-client-websockets:$ktorVersion")
@@ -138,7 +138,7 @@ modrinth {
     versionName = if (mods) "WorldAPI ${project.version} for Paper" else "WorldAPI ${project.version}"
     versionType = "release"
     uploadFile.set(tasks.shadowJar)
-    gameVersions.addAll("26.3")
+    gameVersions.addAll("26.4.1")
     loaders.addAll("paper", "purpur")
     changelog = releaseNotes
     syncBodyFrom = rootProject.file("MODRINTH.md").readText()
@@ -168,7 +168,7 @@ hangarPublish {
             register(Platforms.PAPER) {
                 // The jar is over Hangar's 15 MB limit, so Hangar links to the GitHub release instead.
                 url = "https://github.com/MairwunNx/minecraft-worldapi/releases/download/v${project.version}/$jarName-${project.version}.jar"
-                platformVersions = listOf("26.3")
+                platformVersions = listOf("26.4.1")
             }
         }
     }
@@ -179,7 +179,7 @@ hangarPublish {
 // alone, as any expansion does, and carries its own Kotlin, since WorldAPI's is relocated.
 val smoke: SourceSet = sourceSets.create("smoke")
 dependencies {
-    "smokeCompileOnly"("io.papermc.paper:paper-api:26.3.build.278-stable")
+    "smokeCompileOnly"("io.papermc.paper:paper-api:26.4.1.build.93-beta")
     "smokeCompileOnly"(project(":expansion"))
 }
 tasks.register<Jar>("smokeJar") {

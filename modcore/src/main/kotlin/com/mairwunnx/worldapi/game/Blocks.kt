@@ -7,7 +7,6 @@ import com.mairwunnx.worldapi.model.Light
 import com.mairwunnx.worldapi.model.TileEntityView
 import net.minecraft.commands.arguments.blocks.BlockStateParser
 import net.minecraft.core.BlockPos
-import net.minecraft.core.QuartPos
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
 import net.minecraft.server.level.ServerLevel
@@ -36,7 +35,7 @@ fun blockState(text: String): BlockState =
         .getOrElse { badRequest("Can't read block \"$text\": ${it.message}", "invalid_block") }
 
 fun ServerLevel.biomeKey(pos: BlockPos): String =
-    getNoiseBiome(QuartPos.fromBlock(pos.x), QuartPos.fromBlock(pos.y), QuartPos.fromBlock(pos.z)).unwrapKey().map { it.identifier().toString() }.orElse("unknown")
+    getBiome(pos.x, pos.y, pos.z).unwrapKey().map { it.identifier().toString() }.orElse("unknown")
 
 /** A block as Paper's `blockView` shows it. Server thread. */
 fun blockView(level: ServerLevel, pos: BlockPos, inventories: Boolean): BlockView {

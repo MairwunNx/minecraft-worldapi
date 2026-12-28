@@ -34,12 +34,12 @@ class WorldApiMod(@Suppress("UNUSED_PARAMETER") modBus: IEventBus) {
         bus.addListener { event: RegisterCommandsEvent -> Mod.register(event.dispatcher) }
         bus.addListener(OnNeoForge::nodes)
 
-        bus.addListener { event: PlayerEvent.PlayerLoggedInEvent -> (event.entity as? ServerPlayer)?.let(Hooks::joined) }
-        bus.addListener { event: PlayerEvent.PlayerLoggedOutEvent -> (event.entity as? ServerPlayer)?.let(Hooks::left) }
+        bus.addListener { event: PlayerEvent.PlayerLoggedInEvent -> event.entity.let(Hooks::joined) }
+        bus.addListener { event: PlayerEvent.PlayerLoggedOutEvent -> event.entity.let(Hooks::left) }
         bus.addListener(EventPriority.LOWEST) { event: ServerChatEvent -> if (!event.isCanceled) Hooks.chat(event.player, event.rawText) }
-        bus.addListener { event: PlayerEvent.PlayerRespawnEvent -> (event.entity as? ServerPlayer)?.let { Hooks.respawned(it, event.isEndConquered) } }
+        bus.addListener { event: PlayerEvent.PlayerRespawnEvent -> event.entity.let { Hooks.respawned(it, event.isEndConquered) } }
         bus.addListener { event: PlayerEvent.PlayerChangedDimensionEvent ->
-            val player = event.entity as? ServerPlayer ?: return@addListener
+            val player = event.entity
             val from = player.level().server.getLevel(event.from) ?: return@addListener
             val to = player.level().server.getLevel(event.to) ?: return@addListener
             Hooks.changedWorld(player, from, to)

@@ -6,6 +6,7 @@
     "AdvancementMixin",
     "BiomeAccess",
     "ChunkMapAccess",
+    "CommandBoxAccess",
     "CommandMixin",
     "DialogMixin",
     "EntityAccess$Bolt",
